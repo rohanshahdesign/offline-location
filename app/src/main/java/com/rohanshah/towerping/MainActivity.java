@@ -255,6 +255,16 @@ public class MainActivity extends Activity {
             row.setSelected(r.id.equals(region)); TextView state = row.findViewById(R.id.region_state);
             String s = on ? "On this phone" : r.size; if (!s.contentEquals(state.getText())) state.setText(s);
         }
+        // Maps of other places, added by hand, are listed so they can be removed.
+        List<String> extra = Maps.installed(this); for (Region r : Region.ALL) extra.remove(r.id);
+        if (!extra.equals(rows.getTag())) {
+            rows.setTag(extra); rows.removeViews(Region.ALL.length, rows.getChildCount() - Region.ALL.length);
+            for (String id : extra) {
+                View row = getLayoutInflater().inflate(R.layout.region, rows, false);
+                ((TextView) row.findViewById(R.id.region_name)).setText(Maps.name(id)); ((TextView) row.findViewById(R.id.region_state)).setText("On this phone");
+                row.findViewById(R.id.region_about).setVisibility(View.GONE); row.setOnClickListener(v -> removeMap(id)); rows.addView(row);
+            }
+        }
         Button other = findViewById(R.id.map_other), skip = findViewById(R.id.map_skip);
         other.setVisibility(busy ? View.GONE : View.VISIBLE); skip.setVisibility(busy || have ? View.GONE : View.VISIBLE);
         other.setText(waiting != null ? "Download again" : "I already have the file");

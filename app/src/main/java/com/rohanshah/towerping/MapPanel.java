@@ -97,7 +97,9 @@ public final class MapPanel extends FrameLayout {
         if (both && me != null) all.add(new LatLong(me.getLatitude(), me.getLongitude()));
         BoundingBox b = new BoundingBox(all); int side = (int) (72 * d);
         byte z = LatLongUtils.zoomForBounds(new Dimension(Math.max(1, getWidth() - side), Math.max(1, getHeight() - side)), b, map.getModel().displayModel.getTileSize());
-        map.getModel().mapViewPosition.setMapPosition(new MapPosition(b.getCenterPoint(), (byte) Math.max(both ? 5 : 8, Math.min(15, z))));
+        // Too long to fit in one useful view: show the area around the last position instead.
+        boolean fits = z >= (both ? 5 : 8);
+        map.getModel().mapViewPosition.setMapPosition(new MapPosition(fits ? b.getCenterPoint() : all.get(pts.size() - 1), fits ? (byte) Math.min(15, z) : 12));
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
@@ -123,6 +125,8 @@ public final class MapPanel extends FrameLayout {
                 if (first) { path.moveTo(x, y); sx = x; sy = y; first = false; } else path.lineTo(x, y);
             }
             // The map is light in both themes, so these colours are fixed.
+            stroke(0xFFFFFFFF, 8); c.drawPath(path, paint); stroke(0xFF0B6E4F, 4.5f); c.drawPath(path, paint);
+            if (all.size() > 1) { fill(0xFFFFFFFF); c.drawCircle(sx, sy, 6 * d, paint); stroke(0xFF0B6E4F, 3); c.drawCircle(sx, sy, 6 * d, paint); }
             Location own = me;
             if (own != null) { // blue is only ever the follower
                 float ox = (float) (MercatorProjection.longitudeToPixelX(own.getLongitude(), size) - origin.x), oy = (float) (MercatorProjection.latitudeToPixelY(own.getLatitude(), size) - origin.y);
@@ -132,8 +136,6 @@ public final class MapPanel extends FrameLayout {
                 paint.setTextSize(13 * getResources().getDisplayMetrics().scaledDensity); paint.setTextAlign(Paint.Align.CENTER);
                 paint.setTypeface(Typeface.DEFAULT_BOLD); stroke(0xFFFFFFFF, 4); c.drawText("You", ox, oy - 15 * d, paint); fill(0xFF1A66D9); c.drawText("You", ox, oy - 15 * d, paint);
             }
-            stroke(0xFFFFFFFF, 8); c.drawPath(path, paint); stroke(0xFF0B6E4F, 4.5f); c.drawPath(path, paint);
-            if (all.size() > 1) { fill(0xFFFFFFFF); c.drawCircle(sx, sy, 6 * d, paint); stroke(0xFF0B6E4F, 3); c.drawCircle(sx, sy, 6 * d, paint); }
             fill(0x40C2410C); c.drawCircle(x, y, 20 * d, paint); fill(0xFFFFFFFF); c.drawCircle(x, y, 11 * d, paint); fill(0xFFC2410C); c.drawCircle(x, y, 8 * d, paint);
         }
     }
