@@ -6,15 +6,20 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.location.Location;
 import android.net.Uri;
 import android.os.*;
 import android.provider.ContactsContract.CommonDataKinds.Phone;
+import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.telephony.PhoneNumberUtils;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.text.format.DateUtils;
 import android.transition.*;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import java.security.SecureRandom;
@@ -24,15 +29,17 @@ import java.util.Locale;
 
 /** Two modes, each with a set-up screen and a status screen. One main button at the bottom does the next step. */
 public class MainActivity extends Activity {
-    private static final int ASK_SHARE = 1, ASK_FOLLOW = 2, PICK_CONTACT = 3;
+    private static final int ASK_SHARE = 1, ASK_FOLLOW = 2, PICK_CONTACT = 3, PICK_MAP = 4, ASK_HERE = 5;
     private static final int[] EVERY = {2, 5, 10, 15, 20, 30, 60}, CAP = {5, 10, 20, 30, 50, 70, 90, 100, 150, 200};
 
     private Store store;
-    private boolean follow, editCode;
+    private boolean follow, editCode, chooseMap;
+    private String region; // the map file being chosen, or null
     private int every, cap;
     private View shown;
+    private Here here;
     private Button action;
-    private EditText phone, code;
+    private EditText phone, code, place;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable refresh = new Runnable() {
         @Override public void run() { update(); handler.postDelayed(this, 2000); }
@@ -41,6 +48,8 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         store = Store.get(this);
+        Maps.tidy(this);
+        here = new Here(this);
         setContentView(R.layout.main);
         if (getResources().getBoolean(R.bool.light_bars))
             getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
@@ -48,6 +57,8 @@ public class MainActivity extends Activity {
         if (store.text("shareCode").isEmpty()) store.prefs.edit().putString("shareCode", newCode()).apply();
         follow = store.prefs.getBoolean("followTab", false);
         editCode = b != null && b.getBoolean("editCode");
+        chooseMap = b != null ? b.getBoolean("chooseMap") : !store.text("mapWaiting").isEmpty(); // carry on after the browser download
+        region = b != null ? b.getString("region") : null;
         every = store.prefs.getInt("interval", 10); cap = store.prefs.getInt("cap", 90);
         action = findViewById(R.id.action); phone = findViewById(R.id.phone); code = findViewById(R.id.follow_code);
         phone.setText(store.text("sharePhone")); code.setText(pretty(store.text("followCode")));
@@ -62,14 +73,29 @@ public class MainActivity extends Activity {
         findViewById(R.id.cap_more).setOnClickListener(v -> step(v, false, 1));
         findViewById(R.id.allow).setOnClickListener(v -> askToFollow());
         findViewById(R.id.change).setOnClickListener(v -> { editCode = true; update(); });
+        place = findViewById(R.id.place);
+        place.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int n, int m) { }
+            @Override public void onTextChanged(CharSequence s, int a, int n, int m) { }
+            @Override public void afterTextChanged(Editable e) { if (place.hasFocus()) suggest(e.toString()); }
+        });
+        for (Region r : Region.ALL) {
+            View row = getLayoutInflater().inflate(R.layout.region, findViewById(R.id.regions), false);
+            ((TextView) row.findViewById(R.id.region_name)).setText(r.name); ((TextView) row.findViewById(R.id.region_about)).setText(r.about);
+            row.setOnClickListener(v -> { hideKeyboard(); suggest(""); if (Maps.has(this, r.id)) removeMap(r.id); else { region = r.id; Maps.error = null; update(); } });
+            ((LinearLayout) findViewById(R.id.regions)).addView(row);
+        }
+        findViewById(R.id.where).setOnClickListener(this::ownPosition);
+        findViewById(R.id.maps).setOnClickListener(v -> openMapScreen(null));
+        findViewById(R.id.map_skip).setOnClickListener(v -> closeMapScreen());
         showPlan();
         update();
     }
-    @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putBoolean("editCode", editCode); }
+    @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putBoolean("editCode", editCode); b.putBoolean("chooseMap", chooseMap); b.putString("region", region); }
     @Override protected void onResume() { super.onResume(); handler.post(refresh); }
-    @Override protected void onPause() { handler.removeCallbacks(refresh); super.onPause(); }
+    @Override protected void onPause() { handler.removeCallbacks(refresh); here.stop(); super.onPause(); }
     @Override public void onBackPressed() {
-        if (follow && editCode && !store.text("followCode").isEmpty()) { editCode = false; update(); } else super.onBackPressed();
+        if (follow && chooseMap) { if (Maps.busy) moveTaskToBack(true); else closeMapScreen(); } else if (follow && editCode && !store.text("followCode").isEmpty()) { editCode = false; update(); } else super.onBackPressed();
     }
 
     // ---- Share
@@ -100,6 +126,7 @@ public class MainActivity extends Activity {
         catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, "No contacts app installed", Toast.LENGTH_SHORT).show(); }
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == PICK_MAP) { if (result == RESULT_OK && data != null && data.getData() != null) { Maps.add(this, data.getData()); update(); } return; }
         if (request != PICK_CONTACT || result != RESULT_OK || data == null || data.getData() == null) return;
         // The picker grants access to this one number, so no contacts permission is needed.
         try (Cursor c = getContentResolver().query(data.getData(), new String[]{Phone.NUMBER}, null, null, null)) {
@@ -154,7 +181,7 @@ public class MainActivity extends Activity {
             store.prefs.edit().putString("followCode", c).remove("followTime").apply();
         }
         code.setText(pretty(c)); error(R.id.code_error, null); hideKeyboard();
-        editCode = false; update(); askToFollow();
+        editCode = false; region = null; place.setText(""); chooseMap = true; update(); askToFollow();
     }
     private void askToFollow() { if (allowed(ASK_FOLLOW, Manifest.permission.RECEIVE_SMS)) update(); }
 
@@ -166,17 +193,132 @@ public class MainActivity extends Activity {
         catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, "No maps app installed", Toast.LENGTH_SHORT).show(); }
     }
 
+    // ---- Offline maps
+
+    private void openMapScreen(String id) { region = id; place.setText(""); suggest(""); Maps.error = null; chooseMap = true; update(); }
+    private void closeMapScreen() {
+        hideKeyboard(); chooseMap = false; Maps.error = null; store.prefs.edit().remove("mapWaiting").apply(); update();
+    }
+    private void suggest(String text) {
+        LinearLayout box = findViewById(R.id.places); box.removeAllViews();
+        for (Region.Place p : Region.search(text, 4)) {
+            TextView t = new TextView(this); float d = getResources().getDisplayMetrics().density;
+            t.setText(p.name); t.setTextSize(17); t.setTextColor(getColor(R.color.ink)); t.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            t.setMinHeight((int) (48 * d)); t.setPadding((int) (16 * d), 0, (int) (16 * d), 0); t.setBackgroundResource(R.drawable.text_button);
+            t.setOnClickListener(v -> {
+                // Keep a map they already have if it covers the place; otherwise suggest the first that does.
+                String have = Maps.covering(this, p.lat, p.lon, null);
+                region = have != null ? have : Region.covering(p.lat, p.lon).id;
+                hideKeyboard(); place.setText(p.name); suggest(""); Maps.error = null; update();
+            });
+            box.addView(t);
+        }
+        if (!text.trim().isEmpty() && box.getChildCount() == 0) {
+            TextView t = new TextView(this); t.setText("Not in the list. Choose the area below instead."); t.setTextSize(14); t.setTextColor(getColor(R.color.muted));
+            int p = (int) (16 * getResources().getDisplayMetrics().density); t.setPadding(p, p / 2, p, p / 2); box.addView(t);
+        }
+    }
+    private void download(Region r) {
+        store.prefs.edit().putString("mapWaiting", r.id).apply();
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(r.url())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } // the browser downloads it; this app stays offline
+        catch (android.content.ActivityNotFoundException e) { store.prefs.edit().remove("mapWaiting").apply(); Maps.error = "No browser app installed."; }
+        update();
+    }
+    private void pickMap() {
+        Maps.error = null;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri("com.android.providers.downloads.documents", "downloads"));
+        try { startActivityForResult(i, PICK_MAP); } catch (android.content.ActivityNotFoundException e) { Maps.error = "No Files app installed."; update(); }
+    }
+    private void removeMap(String id) {
+        new AlertDialog.Builder(this).setTitle("Remove " + Maps.name(id) + "?").setMessage("This frees up space. You'd have to download it again to use it.")
+            .setPositiveButton("Remove", (d, w) -> { ((MapPanel) findViewById(R.id.map)).close(); Maps.delete(this, id); if (id.equals(region)) region = null; update(); })
+            .setNegativeButton("Keep", null).show();
+    }
+    private void showMapScreen() {
+        if (Maps.added != null) { // finished: go straight to the trail
+            String name = Maps.name(Maps.added); Maps.added = null; chooseMap = false; region = null;
+            store.prefs.edit().remove("mapWaiting").apply(); Toast.makeText(this, name + " added", Toast.LENGTH_SHORT).show(); update(); return;
+        }
+        Region waiting = Region.byId(store.text("mapWaiting")), chosen = Region.byId(region);
+        boolean busy = Maps.busy, have = region != null && Maps.has(this, region), choosing = !busy && waiting == null;
+        set(R.id.map_title, busy ? "Adding the map" : waiting != null ? "Downloading " + waiting.name : "Where are they going?");
+        set(R.id.map_body, busy ? "Keep TowerPing open. This takes a minute or two." : waiting != null
+            ? "Your browser is downloading " + waiting.size + ". When it finishes, come back here, tap Add map, and choose " + waiting.id + ".zip."
+            : have ? Maps.name(region) + " covers it, and it's already on this phone."
+            : "Get the map of that area while you have Wi-Fi. After that it works without internet.");
+        error(R.id.map_error, busy ? null : Maps.error);
+        visible(R.id.map_choose, choosing); visible(R.id.map_bar, busy); ((ProgressBar) findViewById(R.id.map_bar)).setProgress(Maps.percent);
+        LinearLayout rows = findViewById(R.id.regions);
+        for (int i = 0; i < Region.ALL.length; i++) {
+            Region r = Region.ALL[i]; View row = rows.getChildAt(i); boolean on = Maps.has(this, r.id);
+            row.setSelected(r.id.equals(region)); TextView state = row.findViewById(R.id.region_state);
+            String s = on ? "On this phone" : r.size; if (!s.contentEquals(state.getText())) state.setText(s);
+        }
+        Button other = findViewById(R.id.map_other), skip = findViewById(R.id.map_skip);
+        other.setVisibility(busy ? View.GONE : View.VISIBLE); skip.setVisibility(busy || have ? View.GONE : View.VISIBLE);
+        other.setText(waiting != null ? "Download again" : "I already have the file");
+        other.setOnClickListener(v -> { if (waiting != null) download(waiting); else pickMap(); });
+        skip.setText(store.all("trail").isEmpty() ? "Skip for now" : "Back to their trail");
+        if (busy) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (waiting != null) button("Add map", false, v -> pickMap());
+        else if (have) button("Done", false, v -> closeMapScreen());
+        else if (chosen != null) button("Download " + chosen.name + ", " + chosen.size, false, v -> download(chosen));
+        action.setVisibility(!busy && (waiting != null || region != null) ? View.VISIBLE : View.GONE);
+    }
+
+    /** The map if one on this phone covers the last position; otherwise the plain trail, and which map to get. */
+    private void showMap(List<Point> p) {
+        Point q = p.get(p.size() - 1); MapPanel map = findViewById(R.id.map);
+        String id = Maps.covering(this, q.latDeg(), q.lonDeg(), mapOn);
+        boolean on = id != null && map.show(id, p, ago(q.time), here.get()); mapOn = on ? id : null;
+        if (!on) map.close();
+        visible(R.id.map, on); visible(R.id.trail, !on);
+        if (!on) ((TrailView) findViewById(R.id.trail)).show(p);
+        Region need = on ? null : Region.covering(q.latDeg(), q.lonDeg());
+        visible(R.id.need_map, need != null); if (need == null) return;
+        set(R.id.need_map_text, Maps.has(this, need.id) ? "The " + need.name + " map can't be opened. Remove it and download it again."
+            : "Their last position is in " + need.name + ". Add that map to see the ground around them.");
+        findViewById(R.id.get_map).setOnClickListener(v -> openMapScreen(need.id));
+    }
+    private String mapOn;
+
+    private void ownPosition(View v) {
+        if (!Here.allowed(this)) requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, ASK_HERE);
+        else if (here.off()) startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+        else ((MapPanel) findViewById(R.id.map)).showBoth();
+    }
+    /** How far the follower is from the last received position. */
+    private void showDistance(Point q) {
+        here.start();
+        Location me = here.get(); boolean can = Here.allowed(this), map = mapOn != null;
+        String s = "", b = null;
+        if (!can) b = "Show where I am";
+        else if (me != null) {
+            float[] m = new float[1]; Location.distanceBetween(me.getLatitude(), me.getLongitude(), q.latDeg(), q.lonDeg(), m);
+            s = m[0] < 1000 ? "About " + Math.max(10, Math.round(m[0] / 10) * 10) + " m" : String.format(Locale.ROOT, m[0] < 20_000 ? "%.1f km" : "%.0f km", m[0] / 1000);
+            if (map) b = "See both of you";
+        } else if (here.off()) b = "Turn on location"; else s = "Finding you…";
+        visible(R.id.distance, !s.isEmpty()); set(R.id.distance, s);
+        // On the map when there is one, otherwise beside the distance.
+        ((MapPanel) findViewById(R.id.map)).offer(map ? b : null, this::ownPosition);
+        if (s.isEmpty() && map) { s = "Not shown"; visible(R.id.distance, true); set(R.id.distance, s); }
+        visible(R.id.where, b != null && !map); if (b != null) set(R.id.where, b);
+    }
+
     private void showFollowing(List<Point> p) {
         boolean can = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED, any = !p.isEmpty();
-        visible(R.id.blocked, !can); visible(R.id.trail, any); visible(R.id.seen_rows, any);
+        visible(R.id.blocked, !can); visible(R.id.seen_rows, any);
         if (!any) {
+            visible(R.id.trail, false); visible(R.id.map, false); visible(R.id.need_map, false);
             set(R.id.seen_label, "Paired");
             set(R.id.seen_hero, can ? "Waiting for a text" : "Not receiving yet");
             set(R.id.seen_detail, "Their first position will appear here. It can take a while if they have no signal.");
             return;
         }
         Point first = p.get(0), q = p.get(p.size() - 1);
-        ((TrailView) findViewById(R.id.trail)).show(p);
+        showMap(p);
+        showDistance(q);
         set(R.id.seen_label, "Last seen"); set(R.id.seen_hero, ago(q.time));
         set(R.id.seen_detail, DateUtils.formatDateTime(this, q.time * 1000, DateUtils.FORMAT_SHOW_TIME | DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_ABBREV_MONTH));
         String age = ago(q.time); set(R.id.coords_label, "Position " + age.substring(0, 1).toLowerCase(Locale.ROOT) + age.substring(1));
@@ -195,14 +337,15 @@ public class MainActivity extends Activity {
     private void update() {
         boolean sharing = ShareService.running, paired = !store.text("followCode").isEmpty() && !editCode;
         List<Point> p = follow && paired ? store.all("trail") : new ArrayList<>();
-        View now = findViewById(follow ? (paired ? R.id.follow_on : R.id.follow_form) : sharing ? R.id.share_on : R.id.share_form);
+        View now = findViewById(follow ? (!paired ? R.id.follow_form : chooseMap ? R.id.map_form : R.id.follow_on) : sharing ? R.id.share_on : R.id.share_form);
         if (now != shown) {
             if (shown != null) TransitionManager.beginDelayedTransition(findViewById(R.id.root), new Fade(Fade.IN).setDuration(180));
-            for (int id : new int[]{R.id.share_form, R.id.share_on, R.id.follow_form, R.id.follow_on}) visible(id, id == now.getId());
+            for (int id : new int[]{R.id.share_form, R.id.share_on, R.id.follow_form, R.id.map_form, R.id.follow_on}) visible(id, id == now.getId());
             findViewById(R.id.scroll).scrollTo(0, 0); shown = now;
         }
         findViewById(R.id.tab_share).setSelected(!follow); findViewById(R.id.tab_follow).setSelected(follow);
-        if (follow) {
+        if (follow && paired && chooseMap) showMapScreen();
+        else if (follow) {
             if (paired) showFollowing(p);
             button(paired ? "Open in maps" : "Follow", false, v -> { if (paired) openMaps(); else saveCode(); });
             action.setVisibility(paired && p.isEmpty() ? View.GONE : View.VISIBLE);
@@ -228,6 +371,11 @@ public class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int request, String[] p, int[] g) {
         if (g.length == 0) return; // dismissed
+        if (request == ASK_HERE) {
+            if (!Here.allowed(this) && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION))
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); // Android no longer asks
+            update(); return;
+        }
         boolean ok = true;
         for (int i = 0; i < g.length; i++) if (g[i] != PackageManager.PERMISSION_GRANTED && !p[i].endsWith("POST_NOTIFICATIONS")) ok = false;
         if (ok) { if (request == ASK_SHARE) startSharing(); else update(); return; }

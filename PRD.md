@@ -28,6 +28,15 @@ One app with two modes. No server, no account, no internet permission.
 2. Read incoming TowerPing texts and ignore all others.
 3. Show the trail, "last seen X min ago", coordinates and the sharer's battery.
 4. Open the last position in a maps app.
+5. Show how far the follower is from that position, and the follower's own dot on the map. Ask for location only when they tap "Show where I am". Use it only while the screen is open; never store or send it.
+
+**Offline map (follower only)**
+1. After pairing, ask "Where are they going?" and suggest the map file for that place. The map depends on where the sharer is, not the follower. Skipping is always possible.
+2. The browser downloads the file, so the app keeps its no-internet promise. The follower then picks the file and the app unpacks it.
+3. Draw the trail on whichever installed map covers the last position. If none does, name the file to get and keep showing the plain trail.
+4. Never ask the sharer about maps.
+
+Maps come from OpenAndroMaps (three files for India, height lines included, data from OpenStreetMap). Trekking paths can be missing, so the map gives context and is not for navigation. Always show the credit line on the map.
 
 ### Acceptance tests
 - [ ] With mobile data and Wi-Fi off on both phones, the follower sees a new position.
@@ -36,6 +45,8 @@ One app with two modes. No server, no account, no internet permission.
 - [ ] A text made with a different code changes nothing.
 - [ ] Sending stops at the daily limit and the screen says so.
 - [ ] The age of the last position is always visible.
+- [ ] With no internet, the trail shows on an added map.
+- [ ] A position outside the added maps names the file to get, and the trail stays visible.
 
 ## Message format
 One SMS, 160 characters at most:
@@ -50,7 +61,8 @@ One SMS, 160 characters at most:
 ## Constraints
 - SMS leaves from the sharer's own SIM and uses their plan. Many Indian plans allow about 100 a day.
 - iPhone apps cannot send SMS silently or read the inbox. Receiving through a Shortcuts automation is an untested idea.
-- Google Play restricts SMS permissions. Install the APK directly while testing, and check approval before planning a launch.
+- Google Play lists "family or device locator" among the uses it will not approve for SMS permissions, so version 1 cannot count on a Play Store release. Share the APK directly.
+- OpenAndroMaps files are CC BY-NC-ND 4.0. They may be used in commercial apps, but not charged for. Mapsforge, which draws them, is LGPL 3.
 - Newer Android versions may need "Allow restricted settings" before a sideloaded app can use SMS.
 - Some phone makers kill background apps. Battery settings may need changing.
 
@@ -58,7 +70,7 @@ One SMS, 160 characters at most:
 Server, web link, iPhone app, Bluetooth or LoRa mesh, satellite, SOS button.
 
 ## Later
-1. Offline map tiles behind the trail, from a source that permits offline use.
+1. Map files for countries other than India. Any OpenAndroMaps file can already be added by hand.
 2. Overdue alert on the follower's phone.
 3. Signal logging, to build a map of dead zones.
 4. **"Is this silence normal?"** Predict where the sharer is and when they should reconnect, always as a range. This is the feature that could set us apart.

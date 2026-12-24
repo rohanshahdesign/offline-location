@@ -3,8 +3,8 @@
 Android app that shares a location trail over SMS, with no internet. Read `PRD.md` before changing behaviour.
 
 ## Current state
-The app builds with `./gradlew assembleDebug`. It has been run on two Android 10 emulators with simulated GPS and SMS, but **never on a real phone or a real network**. Next:
-1. Install on two Android phones with working SIMs and send one location.
+The app builds with `./gradlew assembleDebug`. It has been installed on two real phones and a real text got through once. Offline maps have only been tested on an Android 10 emulator. Next:
+1. Add a map on a real phone and check it opens.
 2. Work through the acceptance tests in `PRD.md`.
 
 ## Layout
@@ -16,14 +16,18 @@ The app builds with `./gradlew assembleDebug`. It has been run on two Android 10
 - `Store.java`: SQLite points, settings and daily count.
 - `MainActivity.java`, `res/layout/main.xml`: both modes, each with a set-up and a status screen.
 - `TrailView.java`, `PanelView.java`: the trail drawing and the dark status panel.
+- `Region.java`: which map file covers which place. Pure Java, no Android imports.
+- `Maps.java`: unpacks and finds map files on the phone.
+- `MapPanel.java`: the trail on an offline map, drawn with Mapsforge.
+- `Here.java`: the follower's own position, never stored or sent.
 - Colours are in `res/values/colors.xml` and `res/values-night/colors.xml`.
 
-`test/CodecTest.java`: codec tests, no Android needed.
+`test/CodecTest.java`, `test/RegionTest.java`: tests that need no Android.
 
 ## Commands
 ```sh
-# Codec tests
-mkdir -p build/t && javac -d build/t app/src/main/java/com/rohanshah/towerping/{Point,Codec}.java test/CodecTest.java && java -cp build/t CodecTest
+# Tests
+mkdir -p build/t && javac -d build/t app/src/main/java/com/rohanshah/towerping/{Point,Codec,Region}.java test/*.java && java -cp build/t CodecTest && java -cp build/t RegionTest
 
 # App
 ./gradlew assembleDebug
