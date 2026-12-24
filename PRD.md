@@ -1,0 +1,73 @@
+# TowerPing PRD (working name)
+
+Share your live trail with family over plain SMS. No internet on either phone, just a cell tower.
+
+## Problem
+WhatsApp and Google Maps live location need mobile data. In hills and remote areas data often fails while SMS still gets through, and family is left with no news.
+
+## Users
+- **Sharer:** a trekker or traveller with an Android phone and a SIM that can send SMS.
+- **Follower:** a family member at home. Android first, iPhone later.
+
+## Promise
+"Your family always has the latest possible update, and always knows how old it is." We never claim live tracking where there is no tower.
+
+## Version 1: direct SMS, Android to Android
+One app with two modes. No server, no account, no internet permission.
+
+**Share my location**
+1. Shows a random 12-character pairing code, read aloud or typed on the other phone.
+2. Enter the follower's number, minutes between texts (default 10) and daily text limit (default 90).
+3. Confirm the number and possible SMS charges, then start.
+4. Record GPS every minute, including with the screen off. Send the trail in one SMS per interval.
+5. With no tower, save points and retry. After a long gap, thin the backlog to fit one SMS, keeping the first and newest points.
+6. Remove points from the queue only once the network accepts the SMS.
+
+**Follow someone**
+1. Enter the pairing code.
+2. Read incoming TowerPing texts and ignore all others.
+3. Show the trail, "last seen X min ago", coordinates and the sharer's battery.
+4. Open the last position in a maps app.
+
+### Acceptance tests
+- [ ] With mobile data and Wi-Fi off on both phones, the follower sees a new position.
+- [ ] A 1-hour walk with the screen off records at least 50 points.
+- [ ] After 15 minutes in airplane mode, the missed trail arrives once signal returns.
+- [ ] A text made with a different code changes nothing.
+- [ ] Sending stops at the daily limit and the screen says so.
+- [ ] The age of the last position is always visible.
+
+## Message format
+One SMS, 160 characters at most:
+
+`TP1:` + base64( tag[8] + encrypted body )
+
+- **Body:** battery (1 byte), then time, latitude and longitude of the first point (4 bytes each), then time, latitude and longitude changes for each later point as zigzag varints.
+- **Coordinates:** degrees x 100000, about 1.1 m.
+- **Keys:** PBKDF2 from the pairing code. The tag is a truncated HMAC-SHA256 and also seeds AES-CTR, so forged or altered texts are rejected and the operator sees no coordinates.
+- **Capacity in simulation:** 10 one-minute walking points took 75 characters. One SMS held 26 points.
+
+## Constraints
+- SMS leaves from the sharer's own SIM and uses their plan. Many Indian plans allow about 100 a day.
+- iPhone apps cannot send SMS silently or read the inbox. Receiving through a Shortcuts automation is an untested idea.
+- Google Play restricts SMS permissions. Install the APK directly while testing, and check approval before planning a launch.
+- Newer Android versions may need "Allow restricted settings" before a sideloaded app can use SMS.
+- Some phone makers kill background apps. Battery settings may need changing.
+
+## Not in version 1
+Server, web link, iPhone app, Bluetooth or LoRa mesh, satellite, SOS button.
+
+## Later
+1. Offline map tiles behind the trail, from a source that permits offline use.
+2. Overdue alert on the follower's phone.
+3. Signal logging, to build a map of dead zones.
+4. **"Is this silence normal?"** Predict where the sharer is and when they should reconnect, always as a range. This is the feature that could set us apart.
+5. Web link for iPhone families, through a receiving number and a small server.
+
+## Safety
+This is a prototype and not a rescue tool. Texts can be late or lost. Never show a position without its age, and never tell a family that someone is safe.
+
+## Open questions
+- Do Jio, Airtel, Vi and BSNL deliver these texts reliably, or flag them as spam?
+- How much battery does a full day use, especially in the cold?
+- Which phones do the first testers have?
