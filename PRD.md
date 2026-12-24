@@ -19,7 +19,7 @@ One app with two modes. No server, no account, no internet permission.
 1. Shows a random 12-character pairing code, read aloud or typed on the other phone.
 2. Enter the follower's number, minutes between texts (default 10) and daily text limit (default 90).
 3. Confirm the number and possible SMS charges, then start.
-4. Record GPS every minute, including with the screen off. Send the trail in one SMS per interval.
+4. Record the position every minute, including with the screen off. Use GPS, and fall back to the phone's own Wi-Fi and cell estimate when GPS is silent. Ignore anything less accurate than 100 m. Send the trail in one SMS per interval.
 5. With no tower, save points and retry. After a long gap, thin the backlog to fit one SMS, keeping the first and newest points.
 6. Remove points from the queue only once the network accepts the SMS.
 

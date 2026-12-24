@@ -10,16 +10,17 @@ import android.os.*;
 import android.telephony.SmsManager;
 import java.util.List;
 
-/** Records GPS once a minute and texts the saved trail every few minutes. */
+/** Records the position once a minute (GPS, or the phone's own estimate when GPS is silent) and texts the saved trail every few minutes. */
 public class ShareService extends Service implements LocationListener {
     static volatile boolean running;
-    private static final long RETRY_MS = 60_000;
+    private static final long RETRY_MS = 60_000, GPS_SILENT_MS = 150_000;
+    static final String WAITING = "Finding your position. This can take a few minutes, and is quicker outdoors.";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock wake;
     private LocationManager gps;
     private Store store;
     private volatile Codec codec; // null until the key is ready
-    private long lastAttempt;
+    private long lastAttempt, lastGps; // elapsedRealtime, 0 = never
     private final Runnable tick = new Runnable() {
         @Override public void run() { trySend(); handler.postDelayed(this, RETRY_MS); }
     };
@@ -32,8 +33,8 @@ public class ShareService extends Service implements LocationListener {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
             || store.text("shareCode").isEmpty()) { stopSelf(); return START_NOT_STICKY; }
         try {
-            if (Build.VERSION.SDK_INT >= 29) startForeground(1, note("Waiting for GPS"), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
-            else startForeground(1, note("Waiting for GPS"));
+            if (Build.VERSION.SDK_INT >= 29) startForeground(1, note(WAITING), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            else startForeground(1, note(WAITING));
         } catch (RuntimeException e) { // Android may refuse a background restart
             store.prefs.edit().putString("shareStatus", "Stopped by Android. Open the app and start again.").apply();
             stopSelf(); return START_NOT_STICKY;
@@ -44,7 +45,10 @@ public class ShareService extends Service implements LocationListener {
         wake = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "towerping:share");
         wake.acquire();
         gps = (LocationManager) getSystemService(LOCATION_SERVICE);
-        gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, 60_000, 0, this);
+        List<String> all = gps.getAllProviders();
+        String backup = Build.VERSION.SDK_INT >= 31 && all.contains(LocationManager.FUSED_PROVIDER) ? LocationManager.FUSED_PROVIDER : LocationManager.NETWORK_PROVIDER;
+        for (String p : new String[]{LocationManager.GPS_PROVIDER, backup})
+            if (all.contains(p)) gps.requestLocationUpdates(p, 60_000, 0, this);
         handler.postDelayed(tick, 5_000);
         return START_STICKY;
     }
@@ -59,11 +63,14 @@ public class ShareService extends Service implements LocationListener {
 
     @Override public void onLocationChanged(Location l) {
         if (l.hasAccuracy() && l.getAccuracy() > 100) return;
+        long now = SystemClock.elapsedRealtime();
+        if (LocationManager.GPS_PROVIDER.equals(l.getProvider())) lastGps = now;
+        else if (lastGps != 0 && now - lastGps < GPS_SILENT_MS) return; // GPS is working, so ignore the estimate
         store.add("outbox", Point.of(l.getTime() / 1000, l.getLatitude(), l.getLongitude()));
         trySend();
     }
-    @Override public void onProviderDisabled(String p) { status("GPS is off. Turn on Location."); }
-    @Override public void onProviderEnabled(String p) { status("Waiting for GPS"); }
+    @Override public void onProviderDisabled(String p) { if (LocationManager.GPS_PROVIDER.equals(p)) status("Location is off. Turn it on in your phone's settings."); }
+    @Override public void onProviderEnabled(String p) { if (LocationManager.GPS_PROVIDER.equals(p)) status(WAITING); }
     @Override public void onStatusChanged(String p, int s, Bundle b) { }
 
     private void trySend() {

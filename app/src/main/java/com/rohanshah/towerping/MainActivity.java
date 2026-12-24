@@ -116,7 +116,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Share with " + readable(number) + "?")
             .setMessage("Your location will be texted from your SIM about every " + every + " minutes, up to " + cap + " texts a day. Your operator may charge for them.")
             .setPositiveButton("Start sharing", (d, w) -> {
-                store.prefs.edit().putLong("lastOk", 0).putString("shareStatus", "Waiting for GPS").apply();
+                store.prefs.edit().putLong("lastOk", 0).putString("shareStatus", ShareService.WAITING).apply();
                 startForegroundService(new Intent(this, ShareService.class)); handler.postDelayed(this::update, 400);
             }).setNegativeButton("Cancel", null).show();
     }
