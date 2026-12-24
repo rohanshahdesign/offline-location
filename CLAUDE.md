@@ -3,10 +3,9 @@
 Android app that shares a location trail over SMS, with no internet. Read `PRD.md` before changing behaviour.
 
 ## Current state
-Starter code exists but the Android app has **never been built or run on a phone**. Only the packet codec has been tested. Start here:
-1. Add a Gradle wrapper (8.9 or newer), build with `./gradlew assembleDebug`, and fix what breaks.
-2. Install on two Android phones with working SIMs and send one location.
-3. Work through the acceptance tests in `PRD.md`.
+The app builds with `./gradlew assembleDebug`. It has been run on two Android 10 emulators with simulated GPS and SMS, but **never on a real phone or a real network**. Next:
+1. Install on two Android phones with working SIMs and send one location.
+2. Work through the acceptance tests in `PRD.md`.
 
 ## Layout
 `app/src/main/java/com/rohanshah/towerping/`

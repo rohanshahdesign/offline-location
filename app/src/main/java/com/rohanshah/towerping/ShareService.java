@@ -18,7 +18,7 @@ public class ShareService extends Service implements LocationListener {
     private PowerManager.WakeLock wake;
     private LocationManager gps;
     private Store store;
-    private Codec codec;
+    private volatile Codec codec; // null until the key is ready
     private long lastAttempt;
     private final Runnable tick = new Runnable() {
         @Override public void run() { trySend(); handler.postDelayed(this, RETRY_MS); }
@@ -39,7 +39,8 @@ public class ShareService extends Service implements LocationListener {
             stopSelf(); return START_NOT_STICKY;
         }
         running = true;
-        codec = new Codec(store.text("shareCode"));
+        String code = store.text("shareCode");
+        new Thread(() -> codec = new Codec(code)).start(); // slow on purpose, so keep it off the main thread
         wake = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "towerping:share");
         wake.acquire();
         gps = (LocationManager) getSystemService(LOCATION_SERVICE);
@@ -66,6 +67,7 @@ public class ShareService extends Service implements LocationListener {
     @Override public void onStatusChanged(String p, int s, Bundle b) { }
 
     private void trySend() {
+        if (codec == null) return; // the next tick retries
         long now = System.currentTimeMillis();
         long every = store.prefs.getInt("interval", 10) * 60_000L;
         long lastOk = store.prefs.getLong("lastOk", 0);
