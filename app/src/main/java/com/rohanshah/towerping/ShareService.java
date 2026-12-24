@@ -83,7 +83,7 @@ public class ShareService extends Service implements LocationListener {
         PendingIntent pi = PendingIntent.getBroadcast(this, (int) through, done, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         try {
             SmsManager.getDefault().sendTextMessage(store.text("sharePhone"), null, codec.encode(pts, battery), pi, null);
-            status("Sending " + pts.size() + " saved points");
+            status("Sending " + pts.size() + (pts.size() == 1 ? " position" : " positions"));
         } catch (RuntimeException e) { status("Could not send: " + e.getMessage()); }
     }
 

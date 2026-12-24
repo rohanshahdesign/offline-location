@@ -14,7 +14,9 @@ The app builds with `./gradlew assembleDebug`. It has been run on two Android 10
 - `SentReceiver.java`: clears the queue after the network accepts a text.
 - `SmsReceiver.java`: decodes incoming texts.
 - `Store.java`: SQLite points, settings and daily count.
-- `MainActivity.java`, `TrailView.java`: both modes and the trail drawing.
+- `MainActivity.java`, `res/layout/main.xml`: both modes, each with a set-up and a status screen.
+- `TrailView.java`, `PanelView.java`: the trail drawing and the dark status panel.
+- Colours are in `res/values/colors.xml` and `res/values-night/colors.xml`.
 
 `test/CodecTest.java`: codec tests, no Android needed.
 

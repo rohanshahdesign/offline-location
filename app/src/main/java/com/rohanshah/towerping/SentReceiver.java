@@ -12,7 +12,7 @@ public class SentReceiver extends BroadcastReceiver {
             s.countSent();
             s.prefs.edit().putLong("lastOk", System.currentTimeMillis()).putString("shareStatus", "Sent").apply();
         } else {
-            s.prefs.edit().putString("shareStatus", "No tower or SMS refused (error " + getResultCode() + "). Saved, will retry.").apply();
+            s.prefs.edit().putString("shareStatus", "No signal, or the text was refused (error " + getResultCode() + "). Points are saved and will be sent later.").apply();
         }
     }
 }

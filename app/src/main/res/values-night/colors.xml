@@ -1,0 +1,13 @@
+<resources>
+    <color name="bg">#0E1412</color>
+    <color name="surface">#1B2420</color>
+    <color name="field">#1B2420</color>
+    <color name="line">#2B3832</color>
+    <color name="ink">#E7EEEA</color>
+    <color name="muted">#9DAEA5</color>
+    <color name="pine">#6BD3A8</color>
+    <color name="on_pine">#05281B</color>
+    <color name="signal">#FF9159</color>
+    <color name="panel">#0F3F30</color>
+    <color name="tab_on">#33423B</color>
+</resources>
