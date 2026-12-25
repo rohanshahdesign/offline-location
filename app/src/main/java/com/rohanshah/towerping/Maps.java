@@ -18,6 +18,8 @@ final class Maps {
     static volatile int percent;
     /** Result of the last import: one is set when it ends. */
     static volatile String error, added;
+    /** Whether that import was the app's own download, and whether it only lacked space. */
+    static volatile boolean downloaded, noSpace;
 
     private static File dir(Context c) { File d = new File(c.getFilesDir(), "maps"); d.mkdirs(); return d; }
     static File file(Context c, String id) { return new File(dir(c), id + ".map"); }
@@ -55,13 +57,13 @@ final class Maps {
     static void add(Context activity, Uri from) {
         if (busy) return;
         Context c = activity.getApplicationContext();
-        busy = true; percent = 0; error = added = null;
+        busy = true; percent = 0; error = added = null; noSpace = false; downloaded = "file".equals(from.getScheme());
         new Thread(() -> {
             File part = new File(dir(c), "import.part");
             try { added = unpack(c, from, part); }
             catch (Problem e) { error = e.getMessage(); }
             catch (EOFException | ZipException e) { error = "That file is incomplete or damaged. Let the download finish, or download it again."; }
-            catch (Exception e) { error = dir(c).getUsableSpace() < 50_000_000 ? "There isn't enough free space on this phone." : "Couldn't read that file. Try choosing it again."; }
+            catch (Exception e) { noSpace = dir(c).getUsableSpace() < 50_000_000; error = noSpace ? "There isn't enough free space on this phone." : "Couldn't read that file. Try choosing it again."; }
             finally { part.delete(); busy = false; }
         }, "map-import").start();
     }
@@ -88,7 +90,7 @@ final class Maps {
             while (n < MAGIC.length) { int k = data.read(buf, n, MAGIC.length - n); if (k < 0) throw new Problem(NOT_A_MAP); n += k; }
             for (int i = 0; i < MAGIC.length; i++) if (buf[i] != MAGIC[i]) throw new Problem(NOT_A_MAP);
             if (size > 0 && size + 100_000_000 > dir(c).getUsableSpace())
-                throw new Problem(String.format(Locale.ROOT, "This map needs %.1f GB of free space on this phone.", (size + 100_000_000) / 1e9));
+                { noSpace = true; throw new Problem(String.format(Locale.ROOT, "This map needs %.1f GB of free space on this phone.", (size + 100_000_000) / 1e9)); }
             try (FileOutputStream out = new FileOutputStream(part)) {
                 do { out.write(buf, 0, n); if (total > 0) percent = (int) Math.min(99, read[0] * 100 / total); } while ((n = data.read(buf)) >= 0);
                 out.getFD().sync();

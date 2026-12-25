@@ -13,7 +13,7 @@ WhatsApp and Google Maps live location need mobile data. In hills and remote are
 "Your family always has the latest possible update, and always knows how old it is." We never claim live tracking where there is no tower.
 
 ## Version 1: direct SMS, Android to Android
-One app with two modes. No server, no account, no internet permission.
+One app with two modes. No server and no account. The internet is used only to download maps; positions only ever leave by SMS.
 
 **Set-up**
 Before each mode is first used, ask for its permissions one at a time, with the reason. If SMS is refused, show how to allow restricted settings, because Android blocks SMS for apps installed from a file.
@@ -35,7 +35,7 @@ Before each mode is first used, ask for its permissions one at a time, with the 
 
 **Offline map (follower only)**
 1. After pairing, ask "Where are they going?" and suggest the map file for that place. The map depends on where the sharer is, not the follower. Skipping is always possible.
-2. The browser downloads the file, so the app keeps its no-internet promise. The follower then picks the file and the app unpacks it.
+2. Download it inside the app, on Wi-Fi unless the follower chooses mobile data. It carries on in the background, resumes after a lost connection, then unpacks and opens by itself. A file from elsewhere can still be added by hand.
 3. Draw the trail on whichever installed map covers the last position. If none does, name the file to get and keep showing the plain trail.
 4. Never ask the sharer about maps.
 

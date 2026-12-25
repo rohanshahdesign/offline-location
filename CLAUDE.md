@@ -1,6 +1,6 @@
 # TowerPing
 
-Android app that shares a location trail over SMS, with no internet. Read `PRD.md` before changing behaviour.
+Android app that shares a location trail over SMS. It only goes online to download maps. Read `PRD.md` before changing behaviour.
 
 ## Current state
 The app builds with `./gradlew assembleDebug`. It has been installed on two real phones and a real text got through once. Offline maps have only been tested on an Android 10 emulator. Next:
@@ -17,6 +17,7 @@ The app builds with `./gradlew assembleDebug`. It has been installed on two real
 - `MainActivity.java`, `res/layout/main.xml`: both modes, each with a set-up and a status screen.
 - `TrailView.java`, `PanelView.java`: the trail drawing and the dark status panel.
 - `Region.java`: which map file covers which place. Pure Java, no Android imports.
+- `Download.java`: the map download, run by Android's DownloadManager. The only code that goes online.
 - `Maps.java`: unpacks and finds map files on the phone.
 - `MapPanel.java`: the trail on an offline map, drawn with Mapsforge.
 - `Here.java`: the follower's own position, never stored or sent.
@@ -35,7 +36,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ## Rules
-- Don't add the INTERNET permission in version 1.
+- The internet is only for downloading map files, in `Download.java`. Never send positions, phone numbers, codes or analytics over it. Sharing and following must work with no internet.
 - Never send a real SMS from a test or script without asking me. Texts cost money.
 - Always enforce the daily limit, and confirm the recipient before sharing starts.
 - Always show how old a position is. Never word anything as "safe" or "live" without evidence.

@@ -11,21 +11,23 @@ public final class Region {
     public final String id, name, about, size;
     /** Bytes the unpacked map takes on the phone. */
     public final long bytes;
+    /** Bytes of the download, as measured in December 2026. The files are updated now and then, so this is approximate. */
+    public final long zipBytes;
     /** Outline as lat, lon pairs. OpenAndroMaps publishes it only as a picture, so it is good to about 0.2 degrees. */
     private final double[] outline;
 
-    private Region(String id, String name, String about, String size, long bytes, double... outline) {
-        this.id = id; this.name = name; this.about = about; this.size = size; this.bytes = bytes; this.outline = outline;
+    private Region(String id, String name, String about, String size, long zipBytes, long bytes, double... outline) {
+        this.id = id; this.name = name; this.about = about; this.size = size; this.zipBytes = zipBytes; this.bytes = bytes; this.outline = outline;
     }
     public String url() { return FOLDER + id + ".zip"; }
 
     /** Where two overlap, the earlier one is suggested. */
     public static final Region[] ALL = {
-        new Region("India-North-West", "India North-West", "Mumbai, Delhi, Gujarat, Rajasthan, Himachal, Uttarakhand, Kashmir, Ladakh", "1.1 GB", 1_475_291_284L,
+        new Region("India-North-West", "India North-West", "Mumbai, Delhi, Gujarat, Rajasthan, Himachal, Uttarakhand, Kashmir, Ladakh", "1.1 GB", 1_110_907_116L, 1_475_291_284L,
             36, 73.5, 36, 79.95, 31.4, 79.95, 30.3, 81.29, 28.9, 80.45, 18, 80.45, 18, 67, 23.1, 67, 27.2, 68.9, 31.1, 73.5),
-        new Region("India-North-East", "India North-East", "Kolkata, Varanasi, Bihar, Jharkhand, Odisha, Sikkim, Assam, Meghalaya", "1.3 GB", 1_740_790_072L,
+        new Region("India-North-East", "India North-East", "Kolkata, Varanasi, Bihar, Jharkhand, Odisha, Sikkim, Assam, Meghalaya", "1.3 GB", 1_298_170_551L, 1_740_790_072L,
             29, 79, 29, 80.3, 27.6, 83.15, 26.6, 87.8, 28.1, 88.27, 28.25, 89.2, 27, 89.2, 27, 91.7, 27.85, 91.7, 29.5, 94.55, 29.5, 96.4, 28.1, 97.7, 27, 97.4, 26.4, 95.6, 18, 91.3, 18, 79),
-        new Region("India-South", "India South", "Bengaluru, Chennai, Hyderabad, Goa, Kerala, Andaman, Lakshadweep", "0.8 GB", 1_105_908_616L,
+        new Region("India-South", "India South", "Bengaluru, Chennai, Hyderabad, Goa, Kerala, Andaman, Lakshadweep", "0.8 GB", 789_619_170L, 1_105_908_616L,
             20, 67, 20, 92.5, 15.5, 93.5, 13.7, 96, 5, 96, 5, 67),
     };
 

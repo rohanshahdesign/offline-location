@@ -58,7 +58,7 @@ public class MainActivity extends Activity {
         if (store.text("shareCode").isEmpty()) store.prefs.edit().putString("shareCode", newCode()).apply();
         follow = store.prefs.getBoolean("followTab", false);
         editCode = b != null && b.getBoolean("editCode");
-        chooseMap = b != null ? b.getBoolean("chooseMap") : !store.text("mapWaiting").isEmpty(); // carry on after the browser download
+        chooseMap = b != null ? b.getBoolean("chooseMap") : Download.now(this).state != Download.State.NONE;
         region = b != null ? b.getString("region") : null;
         every = store.prefs.getInt("interval", 10); cap = store.prefs.getInt("cap", 90);
         action = findViewById(R.id.action); phone = findViewById(R.id.phone); code = findViewById(R.id.follow_code);
@@ -201,7 +201,7 @@ public class MainActivity extends Activity {
 
     private void openMapScreen(String id) { region = id; place.setText(""); suggest(""); Maps.error = null; chooseMap = true; update(); }
     private void closeMapScreen() {
-        hideKeyboard(); chooseMap = false; Maps.error = null; store.prefs.edit().remove("mapWaiting").apply(); update();
+        hideKeyboard(); chooseMap = false; Maps.error = null; update();
     }
     private void suggest(String text) {
         LinearLayout box = findViewById(R.id.places); box.removeAllViews();
@@ -222,12 +222,33 @@ public class MainActivity extends Activity {
             int p = (int) (16 * getResources().getDisplayMetrics().density); t.setPadding(p, p / 2, p, p / 2); box.addView(t);
         }
     }
-    private void download(Region r) {
-        store.prefs.edit().putString("mapWaiting", r.id).apply();
-        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(r.url())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } // the browser downloads it; this app stays offline
-        catch (android.content.ActivityNotFoundException e) { store.prefs.edit().remove("mapWaiting").apply(); Maps.error = "No browser app installed."; }
-        update();
+    private void download(Region r, boolean mobileData) { Maps.error = Download.start(this, r, mobileData); chooseMap = true; update(); }
+    private void askMobileData(Region r) {
+        new AlertDialog.Builder(this).setTitle("Use mobile data?").setMessage("This map is " + r.size + ". It may use up your data for the day.")
+            .setPositiveButton("Use mobile data", (d, w) -> download(r, true)).setNegativeButton("Wait for Wi-Fi", null).show();
     }
+    private void askCancel() {
+        new AlertDialog.Builder(this).setTitle("Cancel the download?").setMessage("What has been downloaded so far will be deleted.")
+            .setPositiveButton("Cancel download", (d, w) -> { Download.clear(this); update(); }).setNegativeButton("Keep going", null).show();
+    }
+    /** Moves a map along by itself: downloaded, then unpacked, then on screen. */
+    private void stepMap() {
+        if (Maps.busy) return;
+        if (Maps.added != null) {
+            String name = Maps.name(Maps.added); Maps.added = null; chooseMap = false; region = null; if (Maps.downloaded) Download.clear(this);
+            Toast.makeText(this, name + " map added", Toast.LENGTH_SHORT).show();
+        }
+        Download d = Download.now(this);
+        if (d.state == Download.State.FAILED) { Maps.error = d.problem(); region = d.region.id; Download.clear(this); }
+        else if (d.state == Download.State.GONE) Download.clear(this);
+        else if (d.state == Download.State.DONE) {
+            if (Maps.error == null) Maps.add(this, Uri.fromFile(Download.file(this, d.region)));
+            else if (Maps.downloaded && !Maps.noSpace) { region = d.region.id; Download.clear(this); } // damaged: it has to be downloaded again
+        }
+        load = Download.now(this);
+    }
+    private Download load = new Download();
+
     private void pickMap() {
         Maps.error = null;
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
@@ -240,19 +261,17 @@ public class MainActivity extends Activity {
             .setNegativeButton("Keep", null).show();
     }
     private void showMapScreen() {
-        if (Maps.added != null) { // finished: go straight to the trail
-            String name = Maps.name(Maps.added); Maps.added = null; chooseMap = false; region = null;
-            store.prefs.edit().remove("mapWaiting").apply(); Toast.makeText(this, name + " added", Toast.LENGTH_SHORT).show(); update(); return;
-        }
-        Region waiting = Region.byId(store.text("mapWaiting")), chosen = Region.byId(region);
-        boolean busy = Maps.busy, have = region != null && Maps.has(this, region), choosing = !busy && waiting == null;
-        set(R.id.map_title, busy ? "Adding the map" : waiting != null ? "Downloading " + waiting.name : "Where are they going?");
-        set(R.id.map_body, busy ? "Keep TowerPing open. This takes a minute or two." : waiting != null
-            ? "Your browser is downloading " + waiting.size + ". When it finishes, come back here, tap Add map, and choose " + waiting.id + ".zip."
+        Region chosen = Region.byId(region); boolean busy = Maps.busy, loading = !busy && load.active(), unpack = !busy && load.state == Download.State.DONE;
+        boolean have = region != null && Maps.has(this, region), choosing = !busy && !loading && !unpack;
+        set(R.id.map_title, busy || unpack ? "Adding the map" : loading ? "Downloading " + load.region.name : "Where are they going?");
+        set(R.id.map_body, busy ? "Almost done. Keep TowerPing open for a minute or two." : unpack ? "The download is finished."
+            : loading ? (load.state == Download.State.WAITING_WIFI ? "Waiting for Wi-Fi. It starts by itself when you're connected."
+                : load.state == Download.State.WAITING_NETWORK ? "Waiting for a connection. It carries on by itself."
+                : String.format(Locale.ROOT, "%d%% of %s. You can leave TowerPing and it will carry on.", load.percent(), load.region.size))
             : have ? Maps.name(region) + " covers it, and it's already on this phone."
             : "Get the map of that area while you have Wi-Fi. After that it works without internet.");
         error(R.id.map_error, busy ? null : Maps.error);
-        visible(R.id.map_choose, choosing); visible(R.id.map_bar, busy); ((ProgressBar) findViewById(R.id.map_bar)).setProgress(Maps.percent);
+        visible(R.id.map_choose, choosing); visible(R.id.map_bar, busy || loading); ((ProgressBar) findViewById(R.id.map_bar)).setProgress(busy ? Maps.percent : loading ? load.percent() : 0);
         LinearLayout rows = findViewById(R.id.regions);
         for (int i = 0; i < Region.ALL.length; i++) {
             Region r = Region.ALL[i]; View row = rows.getChildAt(i); boolean on = Maps.has(this, r.id);
@@ -271,14 +290,18 @@ public class MainActivity extends Activity {
         }
         Button other = findViewById(R.id.map_other), skip = findViewById(R.id.map_skip);
         other.setVisibility(busy ? View.GONE : View.VISIBLE); skip.setVisibility(busy || have ? View.GONE : View.VISIBLE);
-        other.setText(waiting != null ? "Download again" : "I already have the file");
-        other.setOnClickListener(v -> { if (waiting != null) download(waiting); else pickMap(); });
+        other.setText(loading || unpack ? "Cancel download" : "I already have the file");
+        other.setOnClickListener(v -> { if (loading || unpack) askCancel(); else pickMap(); });
         skip.setText(store.all("trail").isEmpty() ? "Skip for now" : "Back to their trail");
         if (busy) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if (waiting != null) button("Add map", false, v -> pickMap());
+        boolean act = true;
+        if (unpack) button("Try again", false, v -> { Maps.error = null; update(); });
+        else if (loading && load.state == Download.State.WAITING_WIFI) button("Use mobile data", true, v -> askMobileData(load.region));
+        else if (busy || loading) act = false;
         else if (have) button("Done", false, v -> closeMapScreen());
-        else if (chosen != null) button("Download " + chosen.name + ", " + chosen.size, false, v -> download(chosen));
-        action.setVisibility(!busy && (waiting != null || region != null) ? View.VISIBLE : View.GONE);
+        else if (chosen != null) button("Download map, " + chosen.size, false, v -> download(chosen, false));
+        else act = false;
+        action.setVisibility(act ? View.VISIBLE : View.GONE);
     }
 
     /** The map if one on this phone covers the last position; otherwise the plain trail, and which map to get. */
@@ -292,7 +315,10 @@ public class MainActivity extends Activity {
         Region need = on ? null : Region.covering(q.latDeg(), q.lonDeg());
         visible(R.id.need_map, need != null); if (need == null) return;
         set(R.id.need_map_text, Maps.has(this, need.id) ? "The " + need.name + " map can't be opened. Remove it and download it again."
+            : Maps.busy ? "Adding the map, " + Maps.percent + "%. Keep TowerPing open."
+            : load.active() && load.region == need ? "Downloading the " + need.name + " map, " + load.percent() + "%."
             : "Their last position is in " + need.name + ". Add that map to see the ground around them.");
+        set(R.id.get_map, Maps.busy || load.active() ? "View" : "Get map");
         findViewById(R.id.get_map).setOnClickListener(v -> openMapScreen(need.id));
     }
     private String mapOn;
@@ -349,6 +375,7 @@ public class MainActivity extends Activity {
     }
 
     private void update() {
+        stepMap();
         boolean sharing = ShareService.running, paired = !store.text("followCode").isEmpty() && !editCode;
         List<Point> p = follow && paired ? store.all("trail") : new ArrayList<>();
         boolean ready = follow ? paired : sharing, setting = setup || !later && !ready && missing() != null;
