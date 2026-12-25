@@ -29,7 +29,7 @@ import java.util.Locale;
 
 /** Two modes, each with a set-up screen and a status screen. One main button at the bottom does the next step. */
 public class MainActivity extends Activity {
-    private static final int ASK_SHARE = 1, ASK_FOLLOW = 2, PICK_CONTACT = 3, PICK_MAP = 4, ASK_HERE = 5;
+    private static final int ASK_SETUP = 1, PICK_CONTACT = 3, PICK_MAP = 4, ASK_HERE = 5;
     private static final int[] EVERY = {2, 5, 10, 15, 20, 30, 60}, CAP = {5, 10, 20, 30, 50, 70, 90, 100, 150, 200};
 
     private Store store;
@@ -38,6 +38,7 @@ public class MainActivity extends Activity {
     private int every, cap;
     private View shown;
     private Here here;
+    private boolean later, setup, askedNotify, sawInfo; private String denied; // set-up screen
     private Button action;
     private EditText phone, code, place;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -85,6 +86,8 @@ public class MainActivity extends Activity {
             row.setOnClickListener(v -> { hideKeyboard(); suggest(""); if (Maps.has(this, r.id)) removeMap(r.id); else { region = r.id; Maps.error = null; update(); } });
             ((LinearLayout) findViewById(R.id.regions)).addView(row);
         }
+        findViewById(R.id.setup_later).setOnClickListener(v -> closeSetup());
+        findViewById(R.id.setup_again).setOnClickListener(v -> { if (denied != null) ask(denied); });
         findViewById(R.id.where).setOnClickListener(this::ownPosition);
         findViewById(R.id.maps).setOnClickListener(v -> openMapScreen(null));
         findViewById(R.id.map_skip).setOnClickListener(v -> closeMapScreen());
@@ -95,7 +98,8 @@ public class MainActivity extends Activity {
     @Override protected void onResume() { super.onResume(); handler.post(refresh); }
     @Override protected void onPause() { handler.removeCallbacks(refresh); here.stop(); super.onPause(); }
     @Override public void onBackPressed() {
-        if (follow && chooseMap) { if (Maps.busy) moveTaskToBack(true); else closeMapScreen(); } else if (follow && editCode && !store.text("followCode").isEmpty()) { editCode = false; update(); } else super.onBackPressed();
+        if (setup && later) closeSetup();
+        else if (follow && chooseMap) { if (Maps.busy) moveTaskToBack(true); else closeMapScreen(); } else if (follow && editCode && !store.text("followCode").isEmpty()) { editCode = false; update(); } else super.onBackPressed();
     }
 
     // ---- Share
@@ -139,7 +143,7 @@ public class MainActivity extends Activity {
         if (number.length() < 8) { error(R.id.phone_error, "Enter their full phone number, with the country code."); phone.requestFocus(); return; }
         error(R.id.phone_error, null); hideKeyboard();
         store.prefs.edit().putString("sharePhone", number).putInt("interval", every).putInt("cap", cap).apply();
-        if (!allowed(ASK_SHARE, Manifest.permission.SEND_SMS, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) return;
+        if (missing() != null) { openSetup(); return; }
         new AlertDialog.Builder(this).setTitle("Share with " + readable(number) + "?")
             .setMessage("Your location will be texted from your SIM about every " + every + " minutes, up to " + cap + " texts a day. Your operator may charge for them.")
             .setPositiveButton("Start sharing", (d, w) -> {
@@ -183,7 +187,7 @@ public class MainActivity extends Activity {
         code.setText(pretty(c)); error(R.id.code_error, null); hideKeyboard();
         editCode = false; region = null; place.setText(""); chooseMap = true; update(); askToFollow();
     }
-    private void askToFollow() { if (allowed(ASK_FOLLOW, Manifest.permission.RECEIVE_SMS)) update(); }
+    private void askToFollow() { if (missing() != null) openSetup(); else update(); }
 
     private void openMaps() {
         List<Point> p = store.all("trail"); if (p.isEmpty()) return;
@@ -341,20 +345,23 @@ public class MainActivity extends Activity {
 
     private void tab(boolean f) {
         if (follow == f) return;
-        follow = f; store.prefs.edit().putBoolean("followTab", f).apply(); hideKeyboard(); update();
+        follow = f; setup = false; denied = null; store.prefs.edit().putBoolean("followTab", f).apply(); hideKeyboard(); update();
     }
 
     private void update() {
         boolean sharing = ShareService.running, paired = !store.text("followCode").isEmpty() && !editCode;
         List<Point> p = follow && paired ? store.all("trail") : new ArrayList<>();
-        View now = findViewById(follow ? (!paired ? R.id.follow_form : chooseMap ? R.id.map_form : R.id.follow_on) : sharing ? R.id.share_on : R.id.share_form);
+        boolean ready = follow ? paired : sharing, setting = setup || !later && !ready && missing() != null;
+        if (setting) setup = true;
+        View now = findViewById(setting ? R.id.setup_form : follow ? (!paired ? R.id.follow_form : chooseMap ? R.id.map_form : R.id.follow_on) : sharing ? R.id.share_on : R.id.share_form);
         if (now != shown) {
             if (shown != null) TransitionManager.beginDelayedTransition(findViewById(R.id.root), new Fade(Fade.IN).setDuration(180));
-            for (int id : new int[]{R.id.share_form, R.id.share_on, R.id.follow_form, R.id.map_form, R.id.follow_on}) visible(id, id == now.getId());
+            for (int id : new int[]{R.id.setup_form, R.id.share_form, R.id.share_on, R.id.follow_form, R.id.map_form, R.id.follow_on}) visible(id, id == now.getId());
             findViewById(R.id.scroll).scrollTo(0, 0); shown = now;
         }
         findViewById(R.id.tab_share).setSelected(!follow); findViewById(R.id.tab_follow).setSelected(follow);
-        if (follow && paired && chooseMap) showMapScreen();
+        if (setting) showSetup();
+        else if (follow && paired && chooseMap) showMapScreen();
         else if (follow) {
             if (paired) showFollowing(p);
             button(paired ? "Open in maps" : "Follow", false, v -> { if (paired) openMaps(); else saveCode(); });
@@ -372,28 +379,53 @@ public class MainActivity extends Activity {
         action.setTextColor(getColor(quiet ? R.color.ink : R.color.on_pine));
     }
 
-    private boolean allowed(int request, String... need) {
-        List<String> ask = new ArrayList<>();
-        for (String p : need) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) ask.add(p);
-        if (ask.isEmpty()) return true;
-        if (Build.VERSION.SDK_INT >= 33 && request == ASK_SHARE) ask.add("android.permission.POST_NOTIFICATIONS");
-        requestPermissions(ask.toArray(new String[0]), request); return false;
+    // ---- Set-up
+
+    private boolean has(String p) { return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
+    private String sms() { return follow ? Manifest.permission.RECEIVE_SMS : Manifest.permission.SEND_SMS; }
+    /** The next permission this tab can't work without, or null. */
+    private String missing() { return !has(sms()) ? sms() : !follow && !has(Manifest.permission.ACCESS_FINE_LOCATION) ? Manifest.permission.ACCESS_FINE_LOCATION : null; }
+    private void openSetup() { setup = true; denied = null; update(); }
+    private void closeSetup() { setup = false; later = true; denied = null; update(); }
+
+    private void showSetup() {
+        boolean sms = has(sms()), gps = has(Manifest.permission.ACCESS_FINE_LOCATION), notify = Build.VERSION.SDK_INT < 33 || has(NOTIFY);
+        if (denied != null && has(denied)) denied = null;
+        set(R.id.setup_body, follow ? "TowerPing needs one permission to show you their trail." : "TowerPing needs these to share your trail.");
+        set(R.id.setup_sms_why, follow ? "To read TowerPing texts. All other texts are ignored." : "To text your position to the one person you choose.");
+        state(R.id.setup_sms_state, sms, "Needed");
+        visible(R.id.setup_gps, !follow); state(R.id.setup_gps_state, gps, has(Manifest.permission.ACCESS_COARSE_LOCATION) ? "Not precise" : "Needed");
+        visible(R.id.setup_notify, !follow && Build.VERSION.SDK_INT >= 33); state(R.id.setup_notify_state, notify, "Optional");
+        visible(R.id.setup_help, denied != null);
+        // Android doesn't tell an app why SMS was refused, so describe the message the person saw.
+        if (denied != null) set(R.id.setup_help_text, denied.equals(Manifest.permission.ACCESS_FINE_LOCATION)
+            ? "Precise location is still off.\n\n1. Open App info, then Permissions, then Location.\n2. Choose \u201cAllow only while using the app\u201d and turn on precise location.\n3. Come back here."
+            : "SMS is still off. Android often blocks it for apps installed from a file.\n\n1. Open App info.\n2. Tap the three dots at the top right, then Allow restricted settings.\n3. Come back and tap Allow SMS.\n\nNo such option? Open Permissions there instead.");
+        visible(R.id.setup_again, denied != null && !sawInfo); visible(R.id.setup_later, missing() != null);
+        String next = missing();
+        // After a refusal, asking again rarely works until something has changed in App info.
+        if (next != null && denied != null && !sawInfo) button("Open App info", false, v -> { sawInfo = true; appInfo(); });
+        else if (next != null) button(next.equals(sms()) ? "Allow SMS" : "Allow location", false, v -> ask(next));
+        else if (!follow && !notify && !askedNotify) button("Allow notifications", false, v -> { askedNotify = true; ask(NOTIFY); });
+        else button("Continue", false, v -> closeSetup());
+        action.setVisibility(View.VISIBLE);
     }
+    private static final String NOTIFY = "android.permission.POST_NOTIFICATIONS";
+    private void state(int id, boolean on, String off) { set(id, on ? "Allowed" : off); ((TextView) findViewById(id)).setTextColor(getColor(on ? R.color.pine : R.color.muted)); }
+    private void ask(String p) {
+        requestPermissions(p.equals(Manifest.permission.ACCESS_FINE_LOCATION) ? new String[]{p, Manifest.permission.ACCESS_COARSE_LOCATION} : new String[]{p}, ASK_SETUP);
+    }
+    private void appInfo() { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); }
+
     @Override public void onRequestPermissionsResult(int request, String[] p, int[] g) {
         if (g.length == 0) return; // dismissed
-        if (request == ASK_HERE) {
-            if (!Here.allowed(this) && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION))
-                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); // Android no longer asks
-            update(); return;
+        if (request == ASK_HERE && !Here.allowed(this) && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) appInfo(); // Android no longer asks
+        if (request == ASK_SETUP) {
+            setup = true; // stay here until they tap Continue, even once everything is allowed
+            denied = p[0].equals(NOTIFY) || has(p[0]) ? null : p[0];
+            sawInfo = false;
         }
-        boolean ok = true;
-        for (int i = 0; i < g.length; i++) if (g[i] != PackageManager.PERMISSION_GRANTED && !p[i].endsWith("POST_NOTIFICATIONS")) ok = false;
-        if (ok) { if (request == ASK_SHARE) startSharing(); else update(); return; }
-        new AlertDialog.Builder(this).setTitle("Permission needed")
-            .setMessage((request == ASK_SHARE ? "Sharing needs SMS and precise location." : "Following needs SMS, to read the TowerPing texts. All other texts are ignored.")
-                + "\n\nIn Settings, open Permissions and allow them. If they are greyed out, tap the menu at the top right and choose Allow restricted settings first.")
-            .setPositiveButton("Open Settings", (d, w) -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))))
-            .setNegativeButton("Not now", null).show();
+        update();
     }
 
     static String ago(long t) {

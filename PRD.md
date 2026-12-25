@@ -15,6 +15,9 @@ WhatsApp and Google Maps live location need mobile data. In hills and remote are
 ## Version 1: direct SMS, Android to Android
 One app with two modes. No server, no account, no internet permission.
 
+**Set-up**
+Before each mode is first used, ask for its permissions one at a time, with the reason. If SMS is refused, show how to allow restricted settings, because Android blocks SMS for apps installed from a file.
+
 **Share my location**
 1. Shows a random 12-character pairing code, read aloud or typed on the other phone.
 2. Enter the follower's number, minutes between texts (default 10) and daily text limit (default 90).
@@ -62,6 +65,7 @@ One SMS, 160 characters at most:
 - SMS leaves from the sharer's own SIM and uses their plan. Many Indian plans allow about 100 a day.
 - iPhone apps cannot send SMS silently or read the inbox. Receiving through a Shortcuts automation is an untested idea.
 - Google Play lists "family or device locator" among the uses it will not approve for SMS permissions, so version 1 cannot count on a Play Store release. Share the APK directly.
+- Installing from a file meets two locks. On a real phone in India, Play Protect blocked the install, then Android refused the SMS permission until "Allow restricted settings" was used.
 - OpenAndroMaps files are CC BY-NC-ND 4.0. They may be used in commercial apps, but not charged for. Mapsforge, which draws them, is LGPL 3.
 - Newer Android versions may need "Allow restricted settings" before a sideloaded app can use SMS.
 - Some phone makers kill background apps. Battery settings may need changing.
