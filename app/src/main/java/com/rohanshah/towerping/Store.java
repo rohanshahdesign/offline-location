@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -41,7 +42,22 @@ final class Store extends SQLiteOpenHelper {
         }
         return out;
     }
+    int count(String table) { try (Cursor c = getReadableDatabase().rawQuery("SELECT count(*) FROM " + table, null)) { c.moveToFirst(); return c.getInt(0); } }
     void deleteThrough(String table, long time) { getWritableDatabase().delete(table, "t<=?", new String[]{"" + time}); }
+
+    /**
+     * The codec for "shareCode" or "followCode". The key is kept beside the code, because making it can take longer than
+     * the 10 seconds Android allows for handling a text. Call it off the main thread.
+     */
+    Codec codec(String which) {
+        String code = Codec.normalizeCode(text(which)), saved = text(which + "Key");
+        if (saved.startsWith(code + ":")) return new Codec(Base64.getDecoder().decode(saved.substring(code.length() + 1)));
+        Codec c = new Codec(code);
+        prefs.edit().putString(which + "Key", code + ":" + Base64.getEncoder().encodeToString(c.key())).apply();
+        return c;
+    }
+    /** Makes any missing key ahead of the first text. */
+    void prepare() { new Thread(() -> { for (String w : new String[]{"shareCode", "followCode"}) if (!text(w).isEmpty()) codec(w); }).start(); }
 
     String text(String key) { return prefs.getString(key, ""); }
 

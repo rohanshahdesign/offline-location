@@ -76,10 +76,19 @@
             <TextView android:id="@+id/sent_hero" style="@style/PanelHero" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="" android:maxLines="1" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="18sp" android:autoSizeMaxTextSize="40sp" />
             <TextView android:id="@+id/sent_detail" style="@style/PanelLabel" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:text="" />
             </com.rohanshah.towerping.PanelView>
+            <LinearLayout android:id="@+id/restart" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:gravity="center_vertical" android:visibility="gone">
+                <TextView style="@style/Hint" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="If your phone restarts, sharing waits until you open TowerPing. To carry on by itself, it needs location \u201cAll the time\u201d." />
+                <Button android:id="@+id/always" android:layout_width="wrap_content" android:layout_height="48dp" android:layout_marginStart="12dp" android:background="@drawable/step" android:text="Allow" android:textAllCaps="false" android:textSize="16sp" android:textColor="@color/ink" android:stateListAnimator="@null" />
+            </LinearLayout>
             <Space android:layout_width="1dp" android:layout_height="12dp" />
             <LinearLayout style="@style/Row">
                 <TextView style="@style/Body" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Sending to" />
                 <TextView android:id="@+id/to" style="@style/Value" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="16dp" />
+            </LinearLayout>
+            <View android:id="@+id/delivered_line" style="@style/Divider" />
+            <LinearLayout android:id="@+id/delivered_row" style="@style/Row">
+                <TextView style="@style/Body" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Reached their phone" />
+                <TextView android:id="@+id/delivered" style="@style/Value" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="16dp" />
             </LinearLayout>
             <View style="@style/Divider" />
             <LinearLayout style="@style/Row">
@@ -97,10 +106,20 @@
                 <TextView style="@style/Body" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Pairing code" />
                 <TextView android:id="@+id/code_again" style="@style/Value" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="16dp" />
             </LinearLayout>
+            <View android:id="@+id/points_line" style="@style/Divider" />
+            <LinearLayout android:id="@+id/points_row" style="@style/Row">
+                <TextView style="@style/Body" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Positions recorded" />
+                <TextView android:id="@+id/points" style="@style/Value" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="16dp" />
+            </LinearLayout>
+            <View android:id="@+id/used_line" style="@style/Divider" />
+            <LinearLayout android:id="@+id/used_row" style="@style/Row">
+                <TextView style="@style/Body" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Phone battery used" />
+                <TextView android:id="@+id/used" style="@style/Value" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="16dp" />
+            </LinearLayout>
           </LinearLayout>
           <LinearLayout android:id="@+id/follow_form" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingStart="20dp" android:paddingEnd="20dp" android:paddingTop="12dp" android:paddingBottom="24dp" android:visibility="gone">
             <TextView style="@style/Title" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="0dp" android:text="Follow someone" />
-            <TextView style="@style/Body" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="Ask them for the 12-character code on their Share screen. Their texts will then show up here as a trail." />
+            <TextView android:id="@+id/follow_body" style="@style/Body" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="Ask them for the 12-character code on their Share screen. Their texts will then show up here as a trail." />
             <TextView style="@style/Label" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="28dp" android:text="Pairing code" />
             <EditText android:id="@+id/follow_code" style="@style/Field" android:layout_width="match_parent" android:layout_height="64dp" android:layout_marginTop="8dp" android:fontFamily="monospace" android:textSize="22sp" android:hint="ABCD-EFGH-JKLM" android:contentDescription="Pairing code" android:inputType="textCapCharacters|textNoSuggestions" android:maxLines="1" android:imeOptions="actionDone" />
             <TextView android:id="@+id/code_error" style="@style/Error" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="" android:visibility="gone" android:accessibilityLiveRegion="polite" />
@@ -127,6 +146,10 @@
             <LinearLayout android:id="@+id/blocked" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:gravity="center_vertical" android:visibility="gone">
                 <TextView style="@style/Error" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="TowerPing can\'t read texts yet, so nothing will arrive." />
                 <Button android:id="@+id/allow" android:layout_width="wrap_content" android:layout_height="48dp" android:layout_marginStart="12dp" android:background="@drawable/step" android:text="Allow" android:textAllCaps="false" android:textSize="16sp" android:textColor="@color/ink" android:stateListAnimator="@null" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/paste_row" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:gravity="center_vertical" android:visibility="gone">
+                <TextView style="@style/Hint" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="When their text arrives, share it to TowerPing. Or copy it, come back here and tap Paste." />
+                <Button android:id="@+id/paste" android:layout_width="wrap_content" android:layout_height="48dp" android:layout_marginStart="12dp" android:background="@drawable/step" android:text="Paste" android:textAllCaps="false" android:textSize="16sp" android:textColor="@color/ink" android:stateListAnimator="@null" />
             </LinearLayout>
             <LinearLayout android:id="@+id/need_map" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:gravity="center_vertical" android:visibility="gone">
                 <TextView android:id="@+id/need_map_text" style="@style/Hint" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" />

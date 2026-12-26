@@ -6,8 +6,15 @@ android {
         applicationId 'com.rohanshah.towerping'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '0.1'
+        versionCode 2
+        versionName '0.2'
+    }
+    buildFeatures { buildConfig true }
+    // One app in two builds with the same ID, so either can be installed over the other. See PRD.md, "Two builds".
+    flavorDimensions 'texts'
+    productFlavors {
+        safer { dimension 'texts'; versionNameSuffix '-safer'; buildConfigField 'boolean', 'READS_TEXTS', 'false' }
+        enhanced { dimension 'texts'; versionNameSuffix '-enhanced'; buildConfigField 'boolean', 'READS_TEXTS', 'true' }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

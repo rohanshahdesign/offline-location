@@ -3,6 +3,8 @@ package com.rohanshah.towerping;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -29,7 +31,8 @@ import java.util.Locale;
 
 /** Two modes, each with a set-up screen and a status screen. One main button at the bottom does the next step. */
 public class MainActivity extends Activity {
-    private static final int ASK_SETUP = 1, PICK_CONTACT = 3, PICK_MAP = 4, ASK_HERE = 5;
+    private static final int ASK_SETUP = 1, PICK_CONTACT = 3, PICK_MAP = 4, ASK_HERE = 5, ASK_ALWAYS = 6;
+    private static final boolean READS_TEXTS = BuildConfig.READS_TEXTS; // the enhanced build
     private static final int[] EVERY = {2, 5, 10, 15, 20, 30, 60}, CAP = {5, 10, 20, 30, 50, 70, 90, 100, 150, 200};
 
     private Store store;
@@ -38,7 +41,7 @@ public class MainActivity extends Activity {
     private int every, cap;
     private View shown;
     private Here here;
-    private boolean later, setup, askedNotify, sawInfo; private String denied; // set-up screen
+    private boolean later, setup, sawInfo; private String denied; // set-up screen
     private Button action;
     private EditText phone, code, place;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -56,6 +59,7 @@ public class MainActivity extends Activity {
             getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
 
         if (store.text("shareCode").isEmpty()) store.prefs.edit().putString("shareCode", newCode()).apply();
+        store.prepare(); new Thread(() -> Inbox.takeHeld(getApplicationContext(), false)).start();
         follow = store.prefs.getBoolean("followTab", false);
         editCode = b != null && b.getBoolean("editCode");
         chooseMap = b != null ? b.getBoolean("chooseMap") : Download.now(this).state != Download.State.NONE;
@@ -91,11 +95,30 @@ public class MainActivity extends Activity {
         findViewById(R.id.where).setOnClickListener(this::ownPosition);
         findViewById(R.id.maps).setOnClickListener(v -> openMapScreen(null));
         findViewById(R.id.map_skip).setOnClickListener(v -> closeMapScreen());
+        findViewById(R.id.paste).setOnClickListener(v -> paste());
+        findViewById(R.id.always).setOnClickListener(v -> askAlways());
+        if (BuildConfig.DEBUG) findViewById(R.id.used_row).setOnLongClickListener(v -> {
+            boolean off = !store.prefs.getBoolean("testNoWake", false); store.prefs.edit().putBoolean("testNoWake", off).apply();
+            Toast.makeText(this, (off ? "Test: no wake lock" : "Wake lock on again") + ", from the next time you start sharing", Toast.LENGTH_LONG).show(); return true;
+        });
+        if (!READS_TEXTS) set(R.id.follow_body, "Ask them for the 12-character code on their Share screen. When they text you their position, share that text to TowerPing.");
         showPlan();
+        if (b == null) opened(getIntent());
         update();
     }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); opened(i); update(); }
+    /** Opened from a notification, or with a text shared from a messages app. */
+    private void opened(Intent i) {
+        if (i.hasExtra("follow")) tab(i.getBooleanExtra("follow", follow));
+        if (i.hasExtra("text")) { tab(true); take(i.getStringExtra("text")); }
+    }
     @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putBoolean("editCode", editCode); b.putBoolean("chooseMap", chooseMap); b.putString("region", region); }
-    @Override protected void onResume() { super.onResume(); handler.post(refresh); }
+    @Override protected void onResume() {
+        super.onResume();
+        // Android stopped it, or the phone restarted: carry on, because they never turned it off.
+        if (!ShareService.running && !store.text("sharing").isEmpty() && has(Manifest.permission.SEND_SMS) && ShareService.canRun(this)) startForegroundService(new Intent(this, ShareService.class));
+        handler.post(refresh);
+    }
     @Override protected void onPause() { handler.removeCallbacks(refresh); here.stop(); super.onPause(); }
     @Override public void onBackPressed() {
         if (setup && later) closeSetup();
@@ -142,21 +165,38 @@ public class MainActivity extends Activity {
         String number = phone.getText().toString().replaceAll("[^0-9+]", "");
         if (number.length() < 8) { error(R.id.phone_error, "Enter their full phone number, with the country code."); phone.requestFocus(); return; }
         error(R.id.phone_error, null); hideKeyboard();
+        store.prefs.edit().remove("sharing").apply(); // nothing carries on until this number is confirmed
         store.prefs.edit().putString("sharePhone", number).putInt("interval", every).putInt("cap", cap).apply();
         if (missing() != null) { openSetup(); return; }
         new AlertDialog.Builder(this).setTitle("Share with " + readable(number) + "?")
             .setMessage("Your location will be texted from your SIM about every " + every + " minutes, up to " + cap + " texts a day. Your operator may charge for them.")
             .setPositiveButton("Start sharing", (d, w) -> {
-                store.prefs.edit().putLong("lastOk", 0).putString("shareStatus", ShareService.WAITING).apply();
+                store.prefs.edit().putLong("lastOk", 0).putString("shareStatus", ShareService.WAITING).putString("sharing", "on")
+                    .putLong("startedAt", System.currentTimeMillis()).putInt("startBattery", ShareService.battery(this)).putInt("points", 0).remove("charged").remove("lastPoint")
+                    .remove("sentMsg").remove("deliveredMsg").remove("failedMsg").apply();
                 startForegroundService(new Intent(this, ShareService.class)); handler.postDelayed(this::update, 400);
             }).setNegativeButton("Cancel", null).show();
     }
-    private void stopSharing() { stopService(new Intent(this, ShareService.class)); handler.postDelayed(this::update, 300); }
+    private void stopSharing() {
+        boolean told = store.prefs.getLong("lastOk", 0) != 0; // before the first text there is nobody to tell
+        if (!told || stopping()) { stopNow(); return; }
+        boolean full = store.sentToday() >= store.prefs.getInt("cap", 90);
+        new AlertDialog.Builder(this).setTitle("Stop sharing?")
+            .setMessage(full ? "You've reached today's text limit, so TowerPing can't tell them. Let them know yourself." : "One last text will tell them that you turned sharing off.")
+            .setPositiveButton("Stop sharing", (d, w) -> {
+                if (full) stopNow(); else { startService(new Intent(this, ShareService.class).setAction(ShareService.STOP)); handler.postDelayed(this::update, 300); }
+            }).setNegativeButton("Cancel", null).show();
+    }
+    private void stopNow() { store.prefs.edit().remove("sharing").apply(); stopService(new Intent(this, ShareService.class)); handler.postDelayed(this::update, 300); }
+    private boolean stopping() { return store.text("sharing").equals("stopping"); }
+    /** Android 11 and later need this to find the position after a restart, before TowerPing is opened. */
+    private boolean asksAlways() { return Build.VERSION.SDK_INT >= 30 && !has(Manifest.permission.ACCESS_BACKGROUND_LOCATION); }
+    private void askAlways() { requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, ASK_ALWAYS); }
 
     private void showSharing() {
         long ok = store.prefs.getLong("lastOk", 0); int sent = store.sentToday(), max = store.prefs.getInt("cap", 90);
         String state = store.text("shareStatus");
-        set(R.id.sent_label, ok == 0 ? "Sharing is on" : "Last text sent");
+        set(R.id.sent_label, stopping() ? "Sharing is off. Last text sent" : ok == 0 ? "Sharing is on" : "Last text sent");
         set(R.id.sent_hero, ok == 0 ? "No text sent yet" : ago(ok / 1000));
         if (state.equals("Sent")) {
             long left = (ok + store.prefs.getInt("interval", 10) * 60_000L - System.currentTimeMillis()) / 60_000;
@@ -165,7 +205,16 @@ public class MainActivity extends Activity {
         set(R.id.sent_detail, state);
         set(R.id.to, readable(store.text("sharePhone"))); set(R.id.today, sent + " of " + max);
         ProgressBar bar = findViewById(R.id.today_bar); bar.setMax(max); bar.setProgress(sent);
-        set(R.id.waiting, "" + store.all("outbox").size());
+        set(R.id.waiting, "" + store.count("outbox"));
+        long last = store.prefs.getLong("sentMsg", 0), arrived = store.prefs.getLong("deliveredMsg", 0);
+        visible(R.id.delivered_row, last != 0); visible(R.id.delivered_line, last != 0);
+        set(R.id.delivered, arrived >= last ? "Yes, the last text" : store.prefs.getLong("failedMsg", 0) == last ? "No, the last text failed"
+            : arrived == 0 ? "Not confirmed" : "Last confirmed " + lower(ago(store.prefs.getLong("deliveredAt", 0) / 1000)));
+        long since = store.prefs.getLong("startedAt", 0); int used = store.prefs.getInt("startBattery", 0) - ShareService.battery(this), mins = (int) Math.max(0, (System.currentTimeMillis() - since) / 60_000);
+        visible(R.id.used_row, since != 0); visible(R.id.used_line, since != 0);
+        set(R.id.used, store.prefs.getBoolean("charged", false) ? "Charged since" : Math.max(0, used) + "% in " + span(mins));
+        visible(R.id.points_row, since != 0); visible(R.id.points_line, since != 0); set(R.id.points, "" + store.prefs.getInt("points", 0));
+        visible(R.id.restart, !stopping() && asksAlways());
     }
 
     // ---- Follow
@@ -182,11 +231,31 @@ public class MainActivity extends Activity {
     private void follow(String c) {
         if (!c.equals(store.text("followCode"))) {
             store.deleteThrough("trail", Long.MAX_VALUE);
-            store.prefs.edit().putString("followCode", c).remove("followTime").apply();
+            store.prefs.edit().putString("followCode", c).remove("followTime").remove("followStopped").apply(); store.prepare(); Notes.clearArrived(this);
         }
         code.setText(pretty(c)); error(R.id.code_error, null); hideKeyboard();
         editCode = false; region = null; place.setText(""); chooseMap = true; update(); askToFollow();
+        if (waitingText != null) { String t = waitingText; waitingText = null; take(t); }
     }
+    private String waitingText; // shared before there was a code to read it with
+
+    private void paste() {
+        ClipData c = ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).getPrimaryClip();
+        take(c == null || c.getItemCount() == 0 ? "" : String.valueOf(c.getItemAt(0).coerceToText(this)));
+    }
+    private void take(String text) {
+        if (store.text("followCode").isEmpty()) { waitingText = text; say("Enter their pairing code first"); return; }
+        new Thread(() -> {
+            Inbox.Result r = Inbox.take(getApplicationContext(), text, false);
+            runOnUiThread(() -> {
+                if (r == Inbox.Result.NEW) { chooseMap = false; editCode = false; }
+                say(r == Inbox.Result.NEW ? "New position added" : r == Inbox.Result.ALREADY ? "You already have that position"
+                    : r == Inbox.Result.WRONG_CODE ? "Couldn't read that text. Check that the pairing code is theirs." : "That isn't a TowerPing text. They start with " + Codec.PREFIX);
+                update();
+            });
+        }).start();
+    }
+    private void say(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
     private void askToFollow() { if (missing() != null) openSetup(); else update(); }
 
     private void openMaps() {
@@ -347,21 +416,22 @@ public class MainActivity extends Activity {
     }
 
     private void showFollowing(List<Point> p) {
-        boolean can = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED, any = !p.isEmpty();
-        visible(R.id.blocked, !can); visible(R.id.seen_rows, any);
+        boolean can = READS_TEXTS && has(Manifest.permission.RECEIVE_SMS), any = !p.isEmpty();
+        Notes.clearArrived(this); // they are looking at it
+        visible(R.id.blocked, READS_TEXTS && !can); visible(R.id.paste_row, !can); visible(R.id.seen_rows, any);
         if (!any) {
             visible(R.id.trail, false); visible(R.id.map, false); visible(R.id.need_map, false);
             set(R.id.seen_label, "Paired");
-            set(R.id.seen_hero, can ? "Waiting for a text" : "Not receiving yet");
+            set(R.id.seen_hero, can || !READS_TEXTS ? "Waiting for a text" : "Not receiving yet");
             set(R.id.seen_detail, "Their first position will appear here. It can take a while if they have no signal.");
             return;
         }
         Point first = p.get(0), q = p.get(p.size() - 1);
         showMap(p);
         showDistance(q);
-        set(R.id.seen_label, "Last seen"); set(R.id.seen_hero, ago(q.time));
+        set(R.id.seen_label, store.prefs.getBoolean("followStopped", false) ? "They turned sharing off. Last seen" : "Last seen"); set(R.id.seen_hero, ago(q.time));
         set(R.id.seen_detail, DateUtils.formatDateTime(this, q.time * 1000, DateUtils.FORMAT_SHOW_TIME | DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_ABBREV_MONTH));
-        String age = ago(q.time); set(R.id.coords_label, "Position " + age.substring(0, 1).toLowerCase(Locale.ROOT) + age.substring(1));
+        String age = ago(q.time); set(R.id.coords_label, "Position " + lower(age));
         set(R.id.coords, String.format(Locale.ROOT, "%.5f, %.5f", q.latDeg(), q.lonDeg()));
         set(R.id.battery, store.prefs.getInt("followBattery", 0) + "%");
         set(R.id.trail_info, p.size() == 1 ? "1 position" : p.size() + " positions over " + span((int) ((q.time - first.time) / 60)));
@@ -378,7 +448,7 @@ public class MainActivity extends Activity {
         stepMap();
         boolean sharing = ShareService.running, paired = !store.text("followCode").isEmpty() && !editCode;
         List<Point> p = follow && paired ? store.all("trail") : new ArrayList<>();
-        boolean ready = follow ? paired : sharing, setting = setup || !later && !ready && missing() != null;
+        boolean ready = follow ? paired : sharing, setting = setup || !later && (!ready && missing() != null || follow && paired && !chooseMap && wantsNotify());
         if (setting) setup = true;
         View now = findViewById(setting ? R.id.setup_form : follow ? (!paired ? R.id.follow_form : chooseMap ? R.id.map_form : R.id.follow_on) : sharing ? R.id.share_on : R.id.share_form);
         if (now != shown) {
@@ -395,7 +465,7 @@ public class MainActivity extends Activity {
             action.setVisibility(paired && p.isEmpty() ? View.GONE : View.VISIBLE);
         } else {
             if (sharing) showSharing();
-            button(sharing ? "Stop sharing" : "Start sharing", sharing, v -> { if (sharing) stopSharing(); else startSharing(); });
+            button(sharing ? stopping() ? "Stop without telling them" : "Stop sharing" : "Start sharing", sharing, v -> { if (sharing) stopSharing(); else startSharing(); });
             action.setVisibility(View.VISIBLE);
         }
     }
@@ -411,18 +481,26 @@ public class MainActivity extends Activity {
     private boolean has(String p) { return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
     private String sms() { return follow ? Manifest.permission.RECEIVE_SMS : Manifest.permission.SEND_SMS; }
     /** The next permission this tab can't work without, or null. */
-    private String missing() { return !has(sms()) ? sms() : !follow && !has(Manifest.permission.ACCESS_FINE_LOCATION) ? Manifest.permission.ACCESS_FINE_LOCATION : null; }
+    private String missing() { return follow && !READS_TEXTS ? null : !has(sms()) ? sms() : !follow && !has(Manifest.permission.ACCESS_FINE_LOCATION) ? Manifest.permission.ACCESS_FINE_LOCATION : null; }
+    /** The safer build can't tell when a text arrives, so its follower has nothing to be notified of. */
+    private boolean notifies() { return Build.VERSION.SDK_INT >= 33 && (!follow || READS_TEXTS); }
+    private String notifyAsked() { return follow ? "askedNotifyFollow" : "askedNotify"; }
+    private boolean wantsNotify() { return notifies() && !has(NOTIFY) && !store.prefs.getBoolean(notifyAsked(), false); }
     private void openSetup() { setup = true; denied = null; update(); }
-    private void closeSetup() { setup = false; later = true; denied = null; update(); }
+    private void closeSetup() {
+        if (missing() == null) store.prefs.edit().putBoolean(notifyAsked(), true).apply(); // they chose not to
+        setup = false; later = true; denied = null; update();
+    }
 
     private void showSetup() {
-        boolean sms = has(sms()), gps = has(Manifest.permission.ACCESS_FINE_LOCATION), notify = Build.VERSION.SDK_INT < 33 || has(NOTIFY);
+        boolean sms = has(sms()), gps = has(Manifest.permission.ACCESS_FINE_LOCATION);
         if (denied != null && has(denied)) denied = null;
-        set(R.id.setup_body, follow ? "TowerPing needs one permission to show you their trail." : "TowerPing needs these to share your trail.");
+        set(R.id.setup_body, follow ? "TowerPing needs to read texts to show you their trail." : "TowerPing needs these to share your trail.");
         set(R.id.setup_sms_why, follow ? "To read TowerPing texts. All other texts are ignored." : "To text your position to the one person you choose.");
         state(R.id.setup_sms_state, sms, "Needed");
         visible(R.id.setup_gps, !follow); state(R.id.setup_gps_state, gps, has(Manifest.permission.ACCESS_COARSE_LOCATION) ? "Not precise" : "Needed");
-        visible(R.id.setup_notify, !follow && Build.VERSION.SDK_INT >= 33); state(R.id.setup_notify_state, notify, "Optional");
+        visible(R.id.setup_notify, notifies()); state(R.id.setup_notify_state, has(NOTIFY), "Optional");
+        set(R.id.setup_notify_why, follow ? "To tell you when a new position arrives." : "To show that sharing is on, and warn you if it stops.");
         visible(R.id.setup_help, denied != null);
         // Android doesn't tell an app why SMS was refused, so describe the message the person saw.
         if (denied != null) set(R.id.setup_help_text, denied.equals(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -433,7 +511,7 @@ public class MainActivity extends Activity {
         // After a refusal, asking again rarely works until something has changed in App info.
         if (next != null && denied != null && !sawInfo) button("Open App info", false, v -> { sawInfo = true; appInfo(); });
         else if (next != null) button(next.equals(sms()) ? "Allow SMS" : "Allow location", false, v -> ask(next));
-        else if (!follow && !notify && !askedNotify) button("Allow notifications", false, v -> { askedNotify = true; ask(NOTIFY); });
+        else if (wantsNotify()) button("Allow notifications", false, v -> { store.prefs.edit().putBoolean(notifyAsked(), true).apply(); ask(NOTIFY); });
         else button("Continue", false, v -> closeSetup());
         action.setVisibility(View.VISIBLE);
     }
@@ -447,6 +525,7 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int request, String[] p, int[] g) {
         if (g.length == 0) return; // dismissed
         if (request == ASK_HERE && !Here.allowed(this) && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) appInfo(); // Android no longer asks
+        if (request == ASK_ALWAYS && asksAlways() && !shouldShowRequestPermissionRationale(p[0])) appInfo();
         if (request == ASK_SETUP) {
             setup = true; // stay here until they tap Continue, even once everything is allowed
             denied = p[0].equals(NOTIFY) || has(p[0]) ? null : p[0];
@@ -460,6 +539,7 @@ public class MainActivity extends Activity {
         long m = Math.max(0, System.currentTimeMillis() / 1000 - t) / 60;
         return m < 1 ? "Just now" : m < 48 * 60 ? span((int) m) + " ago" : m / (24 * 60) + " days ago";
     }
+    private static String lower(String s) { return s.substring(0, 1).toLowerCase(Locale.ROOT) + s.substring(1); }
     private static String span(int m) { return m < 60 ? m + " min" : m / 60 + " h" + (m % 60 == 0 ? "" : " " + m % 60 + " min"); }
     private static String pretty(String c) { return c.length() == 12 ? c.substring(0, 4) + "-" + c.substring(4, 8) + "-" + c.substring(8) : c; }
     private static String readable(String n) { String s = PhoneNumberUtils.formatNumber(n, Locale.getDefault().getCountry()); return s == null ? n : s; }

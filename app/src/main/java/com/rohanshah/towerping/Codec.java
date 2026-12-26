@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
 import javax.crypto.SecretKeyFactory;
@@ -16,38 +18,51 @@ import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Packs a trail into one 160-character SMS. Pure Java, see PRD.md, "Message format".
- * text = "TP1:" + base64( tag[8] + encrypted(body) )
- * body = battery[1] time[4] lat[4] lon[4], then per point varints: dt, dLat, dLon
+ * text = "TP2:" + base64( tag[8] + encrypted(body) )
+ * body = battery[1], top bit set when sharing was turned off; time[4] lat[4] lon[4], then per point varints: dt, dLat, dLon
  */
 public final class Codec {
-    public static final String PREFIX = "TP1:";
+    public static final String PREFIX = "TP2:";
+    /** TP1 is the same without the turned-off bit, so texts from version 0.1 can still be read. */
+    private static final Pattern MESSAGE = Pattern.compile("TP[12]:[A-Za-z0-9+/]{28,}");
+    private static final int STOPPED = 0x80;
     private static final int TAG = 8, MAX_BODY = (160 - 4) / 4 * 3 - TAG; // 109 bytes
 
     public static final class Packet {
-        public final int battery; public final List<Point> points;
-        Packet(int battery, List<Point> points) { this.battery = battery; this.points = points; }
+        public final int battery; public final boolean stopped; public final List<Point> points;
+        Packet(int battery, boolean stopped, List<Point> points) { this.battery = battery; this.stopped = stopped; this.points = points; }
     }
 
-    private final byte[] macKey, encKey;
+    private final byte[] key, macKey, encKey;
 
-    /** Slow by design (key stretching): create once and reuse. */
-    public Codec(String code) {
+    /** Slow by design (key stretching): do it once and keep key(). */
+    public Codec(String code) { this(stretch(code)); }
+    public Codec(byte[] key) { this.key = key; macKey = Arrays.copyOfRange(key, 0, 32); encKey = Arrays.copyOfRange(key, 32, 48); }
+    public byte[] key() { return key.clone(); }
+
+    private static byte[] stretch(String code) {
         try {
             String clean = normalizeCode(code);
-            byte[] k = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(
+            return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(
                 new PBEKeySpec(clean.toCharArray(), "towerping-v1".getBytes(StandardCharsets.UTF_8), 100_000, 384)).getEncoded();
-            macKey = Arrays.copyOfRange(k, 0, 32);
-            encKey = Arrays.copyOfRange(k, 32, 48);
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
 
     public static String normalizeCode(String s) { return s.toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9]", ""); }
 
+    public static boolean isMessage(String text) { return MESSAGE.matcher(text).lookingAt(); }
+    /** Every TowerPing message inside a longer text, such as several texts copied together. */
+    public static List<String> find(String text) {
+        List<String> out = new ArrayList<>(); Matcher m = MESSAGE.matcher(text);
+        while (m.find() && out.size() < 500) out.add(m.group());
+        return out;
+    }
+
     /** Fits all points if possible; otherwise thins them evenly, always keeping first and newest. */
-    public String encode(List<Point> pts, int battery) {
+    public String encode(List<Point> pts, int battery, boolean stopped) {
         if (pts.isEmpty()) throw new IllegalArgumentException("no points");
         for (int n = pts.size(); ; n--) {
-            byte[] body = pack(thin(pts, n), battery);
+            byte[] body = pack(thin(pts, n), Math.max(0, Math.min(100, battery)) | (stopped ? STOPPED : 0));
             if (body.length <= MAX_BODY) return seal(body);
         }
     }
@@ -60,10 +75,10 @@ public final class Codec {
         return out;
     }
 
-    private static byte[] pack(List<Point> pts, int battery) {
+    private static byte[] pack(List<Point> pts, int first) {
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         Point a = pts.get(0);
-        byte[] head = ByteBuffer.allocate(13).put((byte) battery).putInt((int) a.time).putInt(a.lat).putInt(a.lon).array();
+        byte[] head = ByteBuffer.allocate(13).put((byte) first).putInt((int) a.time).putInt(a.lat).putInt(a.lon).array();
         o.write(head, 0, head.length);
         for (int i = 1; i < pts.size(); i++) {
             Point b = pts.get(i);
@@ -76,14 +91,14 @@ public final class Codec {
     /** Returns null for anything that is not a genuine packet made with this code. */
     public Packet decode(String text) {
         try {
-            if (text == null || !text.startsWith(PREFIX)) return null;
+            if (text == null || !isMessage(text)) return null;
             byte[] raw = Base64.getDecoder().decode(text.substring(PREFIX.length()).trim());
             if (raw.length < TAG + 13) return null;
             byte[] tag = Arrays.copyOf(raw, TAG);
             byte[] body = crypt(Arrays.copyOfRange(raw, TAG, raw.length), tag);
             if (!java.security.MessageDigest.isEqual(tag, tag(body))) return null;
             ByteBuffer b = ByteBuffer.wrap(body);
-            int battery = b.get() & 0xff;
+            int first = b.get() & 0xff;
             long t = b.getInt() & 0xffffffffL; int lat = b.getInt(), lon = b.getInt();
             List<Point> out = new ArrayList<>();
             out.add(new Point(t, lat, lon));
@@ -91,7 +106,7 @@ public final class Codec {
                 t += unzig(varint(b)); lat += (int) unzig(varint(b)); lon += (int) unzig(varint(b));
                 out.add(new Point(t, lat, lon));
             }
-            return new Packet(battery, out);
+            return new Packet(first & ~STOPPED, (first & STOPPED) != 0, out);
         } catch (Exception e) { return null; }
     }
 
